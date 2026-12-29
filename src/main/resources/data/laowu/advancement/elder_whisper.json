@@ -1,0 +1,30 @@
+{
+  "parent": "laowu:root",
+  "display": {
+    "icon": {
+      "id": "laowu:elder_whisper"
+    },
+    "title": {
+      "translate": "advancement.laowu.elder_whisper.title"
+    },
+    "description": {
+      "translate": "advancement.laowu.elder_whisper.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "obtained": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "laowu:elder_whisper"
+          }
+        ]
+      }
+    }
+  }
+}

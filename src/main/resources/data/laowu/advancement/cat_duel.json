@@ -1,0 +1,23 @@
+{
+  "parent": "laowu:elder_whisper",
+  "display": {
+    "icon": {
+      "id": "minecraft:iron_sword"
+    },
+    "title": {
+      "translate": "advancement.laowu.cat_duel.title"
+    },
+    "description": {
+      "translate": "advancement.laowu.cat_duel.description"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

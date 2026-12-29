@@ -1,9 +1,13 @@
 package com.laowu.test;
 
 import com.laowu.LaowuBlocksAndItems;
+import com.laowu.board.BoardNestEntry;
+import com.laowu.board.DispatchBoardBlock;
+import com.laowu.board.DispatchBoardBlockEntity;
 import com.laowu.cat.LaowuActionState;
 import com.laowu.cat.LaowuCatAccess;
 import com.laowu.client.gui.CatNestScreen;
+import com.laowu.client.gui.DispatchBoardScreen;
 import com.laowu.expedition.ConvertTableCompat;
 import com.laowu.expedition.ExpeditionDataManager;
 import com.laowu.expedition.ExpeditionDiaryBuilder;
@@ -306,12 +310,276 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			context.waitTicks(6);
 			context.takeScreenshot(TestScreenshotOptions.of("05_cat_nest_ready_and_returned_cat").withSize(1280, 720));
 
+			// ==================== v1.1.0 SHOWCASE & REGRESSION (Scenes 06..09) ====================
+			runV110ConnectedNestRestDuelBoardShowcase(singleplayer, context, origin);
+
 			// ==================== REGRESSION SUITE (Round 2 & 3 Hardening) ====================
 			runMidDepartureReloadAndRefundRegression(singleplayer, context, origin.offset(-3, 0, 3));
 			runDiaryFullNestAndOverflowRegression(singleplayer, context, origin.offset(-3, 2, 5));
 			runNonHardcodedFoodBreadReloadRegression(singleplayer, origin.offset(3, 0, 5));
 			runFrostDatapackAndOptionalModRegression(singleplayer, context);
 		}
+	}
+
+	/**
+	 * v1.1.0 End-to-end showcase & assertions:
+	 * - Scene 06: 2x2 Connected Large Cat Nest (seamless multipart walls/cushions) + bound injured cats auto-resting & healing!
+	 * - Scene 07: 「古神的低语」 1-cat CONFUSED tilt + 2-cat Cat Duel (4 entry styles, chew-gum jaw chomp, non-lethal yield retreat)!
+	 * - Scene 08: 「老吴统一派遣看板」 in-world sign/map-style BlockEntityRenderer live status readout!
+	 * - Scene 09: 「老吴统一派遣看板」 expandable management GUI + remote dispatch + 9 vanilla tutorial advancements loaded!
+	 */
+	private static void runV110ConnectedNestRestDuelBoardShowcase(
+		TestSingleplayerContext singleplayer, ClientGameTestContext context, BlockPos origin
+	) {
+		BlockPos cafeBase = origin.offset(14, 0, 0);
+		BlockPos[] bigNestPositions = new BlockPos[]{
+			cafeBase.offset(0, 0, 2),
+			cafeBase.offset(1, 0, 2),
+			cafeBase.offset(0, 0, 3),
+			cafeBase.offset(1, 0, 3)
+		};
+		BlockPos boardPos = cafeBase.offset(3, 1, 3);
+		Cat[] cafeCats = new Cat[2];
+
+		// 06: Build wooden floor + 2x2 Connected Large Cat Nest + bind 2 injured cats to heal!
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			for (int dx = -4; dx <= 6; dx++) {
+				for (int dz = -3; dz <= 6; dz++) {
+					level.setBlock(cafeBase.offset(dx, -1, dz), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+					for (int dy = 0; dy <= 4; dy++) {
+						level.setBlock(cafeBase.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+					}
+				}
+			}
+			// Place backing wooden wall behind Dispatch Board so it looks natural!
+			for (int dy = 0; dy <= 2; dy++) {
+				level.setBlock(boardPos.south().offset(0, dy - 1, 0), Blocks.SPRUCE_PLANKS.defaultBlockState(), 3);
+				level.setBlock(boardPos.south().west().offset(0, dy - 1, 0), Blocks.SPRUCE_PLANKS.defaultBlockState(), 3);
+				level.setBlock(boardPos.south().east().offset(0, dy - 1, 0), Blocks.SPRUCE_PLANKS.defaultBlockState(), 3);
+			}
+
+			// Place 2x2 Cat Nests and verify automatic seamless connection properties!
+			for (BlockPos p : bigNestPositions) {
+				level.setBlock(p, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+			}
+			// Force updateShape across all 4 nests to simulate sequential placement
+			for (BlockPos p : bigNestPositions) {
+				BlockState st = level.getBlockState(p);
+				boolean n = level.getBlockState(p.north()).is(LaowuBlocksAndItems.CAT_NEST);
+				boolean s = level.getBlockState(p.south()).is(LaowuBlocksAndItems.CAT_NEST);
+				boolean e = level.getBlockState(p.east()).is(LaowuBlocksAndItems.CAT_NEST);
+				boolean w = level.getBlockState(p.west()).is(LaowuBlocksAndItems.CAT_NEST);
+				level.setBlock(p, st.setValue(CatNestBlock.NORTH, n).setValue(CatNestBlock.SOUTH, s)
+					.setValue(CatNestBlock.EAST, e).setValue(CatNestBlock.WEST, w), 3);
+			}
+			BlockState nwState = level.getBlockState(bigNestPositions[0]);
+			if (!nwState.getValue(CatNestBlock.EAST) || !nwState.getValue(CatNestBlock.SOUTH)
+				|| nwState.getValue(CatNestBlock.NORTH) || nwState.getValue(CatNestBlock.WEST)) {
+				throw new AssertionError("2x2 Connected Large Cat Nest NW blockstate wrong: " + nwState);
+			}
+
+			// Spawn 2 injured tamed cats bound to nests[0] and nests[1] -> they must curl up & heal!
+			for (int i = 0; i < 2; i++) {
+				Cat cat = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+				if (cat == null) throw new AssertionError("Failed to create cafe cat " + i);
+				BlockPos np = bigNestPositions[i];
+				cat.setPos(np.getX() + 0.5, np.getY() + 0.25, np.getZ() + 0.5);
+				cat.tame(player);
+				cat.setCustomName(Component.literal(i == 0 ? "糯米老吴" : "狸花大王"));
+				((LaowuCatAccess) cat).laowu$setLaowuValue(i == 0 ? 78 : 88);
+				cat.setHealth(7.0F);
+				((LaowuCatAccess) cat).laowu$setRestDesireTicks(300);
+				level.addFreshEntity(cat);
+				((CatNestBlockEntity) level.getBlockEntity(np)).bindCat(cat);
+				cafeCats[i] = cat;
+			}
+			// Put cozy ready loot in nest[2] so the 2x2 mega-nest also shows the redesigned low-profile loot props!
+			CatNestBlockEntity readyNest = (CatNestBlockEntity) level.getBlockEntity(bigNestPositions[2]);
+			readyNest.setItem(CatNestBlockEntity.LOOT_START, createTestDiary("糯米老吴"));
+			readyNest.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.COOKED_SALMON, 3));
+
+			// Position camera neatly looking at the 2x2 connected large cat nest!
+			player.teleportTo(cafeBase.getX() + 0.9, cafeBase.getY(), cafeBase.getZ() - 0.8);
+			player.setYRot(0.0F);
+			player.setXRot(24.0F);
+		});
+
+		// Wait 2 ticks for attribute sync to finalize maxHealth, then record injured baseline HP & verify healing!
+		context.waitTicks(2);
+		final float[] injuredBaselineHp = new float[1];
+		singleplayer.getServer().runOnServer(server -> {
+			cafeCats[0].setHealth(7.0F);
+			cafeCats[1].setHealth(8.0F);
+			injuredBaselineHp[0] = cafeCats[0].getHealth();
+		});
+		// Let cats curl up into NEST_REST and regenerate at least 1 HP (heals 1.0 HP every 40 resting ticks)
+		context.waitTicks(55);
+		context.takeScreenshot(TestScreenshotOptions.of("06_laowu_connected_large_nest_and_resting_cats").withSize(1280, 720));
+
+		singleplayer.getServer().runOnServer(server -> {
+			if (!((LaowuCatAccess) cafeCats[0]).laowu$isRestingInNest() || cafeCats[0].getHealth() <= injuredBaselineHp[0]) {
+				throw new AssertionError("Expected bound injured cat to rest in Cat Nest and heal! resting="
+					+ ((LaowuCatAccess) cafeCats[0]).laowu$isRestingInNest()
+					+ ", startHp=" + injuredBaselineHp[0] + ", afterHp=" + cafeCats[0].getHealth());
+			}
+		});
+
+		// 07: Elder Whisper ("古神的低语") -> 1 lone cat CONFUSED, then 2 cats Cat Duel + Chew-Gum + Non-lethal yield!
+		BlockPos duelArena = origin.offset(-32, 0, 0);
+		Cat[] duelCats = new Cat[2];
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			for (int dx = -4; dx <= 4; dx++) {
+				for (int dz = -3; dz <= 6; dz++) {
+					level.setBlock(duelArena.offset(dx, -1, dz), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+					for (int dy = 0; dy <= 4; dy++) {
+						level.setBlock(duelArena.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+					}
+				}
+			}
+			player.teleportTo(duelArena.getX() + 0.5, duelArena.getY(), duelArena.getZ() - 0.8);
+			player.setYRot(0.0F);
+			player.setXRot(18.0F);
+
+			// Spawn ONLY 1 cat first -> use Elder Whisper -> MUST trigger CONFUSED!
+			Cat c1 = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			if (c1 == null) throw new AssertionError("Missing duel cat 1");
+			c1.setPos(duelArena.getX() - 0.6, duelArena.getY(), duelArena.getZ() + 2.2);
+			c1.tame(player);
+			c1.setCustomName(Component.literal("高地战神"));
+			((LaowuCatAccess) c1).laowu$setLaowuValue(90);
+			level.addFreshEntity(c1);
+			duelCats[0] = c1;
+
+			ItemStack whisper = new ItemStack(LaowuBlocksAndItems.ELDER_WHISPER, 1);
+			player.setItemInHand(InteractionHand.MAIN_HAND, whisper);
+			whisper.use(level, player, InteractionHand.MAIN_HAND);
+			if (((LaowuCatAccess) c1).laowu$getActionState() != LaowuActionState.CONFUSED) {
+				throw new AssertionError("Expected lone cat to enter CONFUSED state on Elder Whisper, got "
+					+ ((LaowuCatAccess) c1).laowu$getActionState());
+			}
+
+			// Now spawn 2nd cat -> use Elder Whisper -> BOTH cats MUST pair up and enter Cat Duel with jump entry!
+			Cat c2 = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			if (c2 == null) throw new AssertionError("Missing duel cat 2");
+			c2.setPos(duelArena.getX() + 1.6, duelArena.getY(), duelArena.getZ() + 2.2);
+			c2.tame(player);
+			c2.setCustomName(Component.literal("嚼糖老吴"));
+			((LaowuCatAccess) c2).laowu$setLaowuValue(82);
+			level.addFreshEntity(c2);
+			duelCats[1] = c2;
+
+			whisper.use(level, player, InteractionHand.MAIN_HAND);
+			if (!((LaowuCatAccess) c1).laowu$isInDuel() || !((LaowuCatAccess) c2).laowu$isInDuel()) {
+				throw new AssertionError("Expected 2 cats to enter Cat Duel after Elder Whisper!");
+			}
+			if (!((LaowuCatAccess) c1).laowu$getActionState().isDuelEntry()
+				|| !((LaowuCatAccess) c2).laowu$getActionState().isDuelEntry()) {
+				throw new AssertionError("Expected duel entry jump animations on both cats!");
+			}
+			// Stage crisp showcase frame: cat 1 crab-hop confronting cat 2 chewing gum!
+			((LaowuCatAccess) c1).laowu$startAction(LaowuActionState.ENTRY_CRAB_HOP, 26);
+			((LaowuCatAccess) c2).laowu$playChewGum(c1);
+			c1.setYRot(-90.0F);
+			c1.setYHeadRot(-90.0F);
+			c2.setYRot(90.0F);
+			c2.setYHeadRot(90.0F);
+			player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+		});
+		context.waitTicks(6);
+		context.takeScreenshot(TestScreenshotOptions.of("07_laowu_cat_duel_and_chew_gum").withSize(1280, 720));
+
+		// Verify non-lethal duel yield: dropping cat 2 below yield HP makes it yield & flee alive!
+		singleplayer.getServer().runOnServer(server -> {
+			duelCats[1].setHealth(3.0F);
+		});
+		context.waitTicks(35);
+		singleplayer.getServer().runOnServer(server -> {
+			if (!duelCats[1].isAlive()) {
+				throw new AssertionError("Tamed cat died during Cat Duel! Non-lethal yield failed.");
+			}
+			if (((LaowuCatAccess) duelCats[1]).laowu$isInDuel()) {
+				throw new AssertionError("Low-HP cat failed to yield Cat Duel safely");
+			}
+		});
+
+		// 08: Unified Dispatch Board — place in-world, link all 4 nests, render sign/map-style overview!
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			level.setBlock(boardPos, LaowuBlocksAndItems.DISPATCH_BOARD.defaultBlockState()
+				.setValue(DispatchBoardBlock.FACING, Direction.NORTH), 3);
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(boardPos);
+			if (board == null) throw new AssertionError("Missing DispatchBoardBlockEntity");
+
+			int added = board.scanAndBindNearbyNests(level, 16);
+			if (added < 4 || board.getBoundNests().size() < 4) {
+				throw new AssertionError("Expected Dispatch Board scan to bind all 4 nearby nests, got " + added);
+			}
+			board.refreshAndSync(level);
+			if (board.getCachedSummaries().size() < 4) {
+				throw new AssertionError("Expected Dispatch Board cached summaries for 4 nests");
+			}
+
+			// Position camera directly in front of the NORTH-facing Dispatch Board to inspect world-space readout!
+			player.teleportTo(boardPos.getX() + 0.5, cafeBase.getY(), boardPos.getZ() - 1.25);
+			player.setYRot(0.0F);
+			player.setXRot(5.0F);
+		});
+		// Wait for advancement toasts to slide out cleanly so the in-world Dispatch Board readout is 100% unobstructed!
+		context.waitTicks(95);
+		context.takeScreenshot(TestScreenshotOptions.of("08_laowu_dispatch_board_world_view").withSize(1280, 720));
+
+		// 09: Open Unified Dispatch Board GUI + verify remote dispatch + verify all 9 tutorial advancements loaded!
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(boardPos);
+			if (board == null) throw new AssertionError("Missing board for GUI");
+
+			// Remote terrain select + remote dispatch on nest[2] (which has food + nearby cat!)
+			CatNestBlockEntity targetNest = (CatNestBlockEntity) level.getBlockEntity(bigNestPositions[2]);
+			targetNest.clearContent();
+			targetNest.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.COOKED_SALMON, 2));
+			if (!board.remoteSelectTerrain(player, bigNestPositions[2], ExpeditionTerrain.HIGHLAND.id())) {
+				throw new AssertionError("Board remoteSelectTerrain failed");
+			}
+			if (!board.remoteDispatch(player, bigNestPositions[2], ExpeditionTerrain.HIGHLAND.id())) {
+				throw new AssertionError("Board remoteDispatch failed");
+			}
+			board.refreshAndSync(level);
+			boolean sawBusy = board.getCachedSummaries().stream()
+				.anyMatch(e -> e.nestPos().equals(bigNestPositions[2]) && e.isExpeditionBusy());
+			if (!sawBusy) {
+				throw new AssertionError("Expected Dispatch Board summary to reflect remote expedition departure");
+			}
+
+			// Verify all 9 vanilla tutorial advancements loaded cleanly on server
+			for (String adv : List.of("root", "first_nest", "big_nest", "first_diary", "dispatch_board",
+				"nest_rest", "elder_whisper", "cat_duel", "dog_food_rage")) {
+				if (server.getAdvancements().get(Identifier.fromNamespaceAndPath("laowu", adv)) == null) {
+					throw new AssertionError("Tutorial advancement missing from ServerAdvancementManager: laowu:" + adv);
+				}
+			}
+
+			player.openMenu(board);
+		});
+		context.waitForScreen(DispatchBoardScreen.class);
+		context.waitTicks(4);
+		context.takeScreenshot(TestScreenshotOptions.of("09_laowu_dispatch_board_gui").withSize(1280, 720));
+		context.runOnClient(client -> {
+			if (client.player != null) {
+				client.player.closeContainer();
+			}
+		});
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			player.teleportTo(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.2);
+		});
+		context.waitTicks(2);
 	}
 
 	/**

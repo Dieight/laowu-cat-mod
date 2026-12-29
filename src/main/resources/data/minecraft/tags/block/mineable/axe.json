@@ -1,6 +1,7 @@
 {
   "replace": false,
   "values": [
-    "laowu:cat_nest"
+    "laowu:cat_nest",
+    "laowu:dispatch_board"
   ]
 }

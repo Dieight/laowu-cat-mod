@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " A ",
+    "LFP",
+    " A "
+  ],
+  "key": {
+    "A": "minecraft:amethyst_shard",
+    "L": "minecraft:lapis_lazuli",
+    "F": "#minecraft:fishes",
+    "P": "minecraft:paper"
+  },
+  "result": {
+    "id": "laowu:elder_whisper",
+    "count": 1
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "PPP",
+    "QFR",
+    "PPP"
+  ],
+  "key": {
+    "P": "#minecraft:planks",
+    "Q": "minecraft:paper",
+    "F": "#minecraft:fishes",
+    "R": "minecraft:redstone"
+  },
+  "result": {
+    "id": "laowu:dispatch_board",
+    "count": 1
+  }
+}

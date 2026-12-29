@@ -1,0 +1,45 @@
+{
+  "textures": {
+    "particle": "laowu:block/cat_nest_side",
+    "wood": "laowu:block/cat_nest_side",
+    "bottom": "laowu:block/cat_nest_bottom",
+    "cushion": "laowu:block/cat_nest_top_idle",
+    "front": "laowu:block/cat_nest_front",
+    "props": "laowu:block/cat_nest_loot_props",
+    "flag": "laowu:block/cat_nest_top_away"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        2,
+        14
+      ],
+      "to": [
+        2,
+        8.0,
+        16
+      ],
+      "faces": {
+        "north": {
+          "texture": "#wood"
+        },
+        "south": {
+          "texture": "#wood"
+        },
+        "west": {
+          "texture": "#wood"
+        },
+        "east": {
+          "texture": "#wood"
+        },
+        "up": {
+          "texture": "#wood"
+        },
+        "down": {
+          "texture": "#bottom"
+        }
+      }
+    }
+  ]
+}

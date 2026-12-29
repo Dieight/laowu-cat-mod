@@ -3,6 +3,7 @@ package com.laowu.cat.ai;
 import com.laowu.LaowuSounds;
 import com.laowu.cat.LaowuActionState;
 import com.laowu.cat.LaowuCatAccess;
+import com.laowu.cat.LaowuCombatEvaluator;
 import com.laowu.cat.LaowuTemperament;
 import java.util.EnumSet;
 import net.minecraft.core.particles.ParticleTypes;
@@ -14,17 +15,18 @@ import net.minecraft.world.entity.animal.feline.Cat;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Realistic feline melee & pounce combat AI:
- * - Opening intimidation hiss on fresh aggro
- * - Crouch-and-pounce leap at 2.6..6.0 blocks
- * - Rapid alternating left/right paw slap combos at close range, scaled by hidden Laowu value
- * - Agile feline backstep after finishing a combo
+ * Realistic feline melee & pounce combat AI against hostile mobs:
+ * - Evaluates height advantage, self HP, hidden Laowu value & tamed status via {@link LaowuCombatEvaluator}
+ * - Retreats safely with tucked tail if heavily injured / outmatched
+ * - Opening intimidation hiss, mid-range crouch-and-pounce leap, alternating left/right paw slap combos
+ * - Occasional iconic mid-battle "chewing gum" jaw-chomp stare-down between combos!
  */
 public final class LaowuCombatGoal extends Goal {
 	private final Cat cat;
 	private final LaowuCatAccess access;
 	private int attackCooldown;
 	private int pounceCooldown;
+	private int chewCooldown;
 	private int comboRemaining;
 	private boolean nextLeftSwipe = true;
 	private int pounceWindupTicks;
@@ -40,7 +42,10 @@ public final class LaowuCombatGoal extends Goal {
 
 	@Override
 	public boolean canUse() {
-		if (cat.isOrderedToSit() || cat.isSleeping() || access.laowu$isDeparting()) {
+		if (cat.isOrderedToSit() || cat.isSleeping() || access.laowu$isDeparting() || access.laowu$isInDuel()) {
+			return false;
+		}
+		if (access.laowu$getRetreatTicks() > 0 || access.laowu$getActionState() == LaowuActionState.CONFUSED) {
 			return false;
 		}
 		LivingEntity target = cat.getTarget();
@@ -49,7 +54,7 @@ public final class LaowuCombatGoal extends Goal {
 
 	@Override
 	public boolean canContinueToUse() {
-		if (cat.isOrderedToSit() || access.laowu$isDeparting()) {
+		if (cat.isOrderedToSit() || access.laowu$isDeparting() || access.laowu$isInDuel() || access.laowu$getRetreatTicks() > 0) {
 			return false;
 		}
 		LivingEntity target = cat.getTarget();
@@ -61,10 +66,10 @@ public final class LaowuCombatGoal extends Goal {
 
 	@Override
 	public void start() {
+		access.laowu$setRestingInNest(false);
 		LivingEntity target = cat.getTarget();
 		if (target != null && target.getId() != engagedTargetId) {
 			engagedTargetId = target.getId();
-			// Open with a brief warning hiss if not already on cooldown
 			if (access.laowu$getHissCooldown() <= 0 && cat.distanceToSqr(target) > 6.0) {
 				access.laowu$performHiss(target, false);
 				attackCooldown = 14;
@@ -93,6 +98,15 @@ public final class LaowuCombatGoal extends Goal {
 
 		if (attackCooldown > 0) attackCooldown--;
 		if (pounceCooldown > 0) pounceCooldown--;
+		if (chewCooldown > 0) chewCooldown--;
+
+		// Tactical advantage check (height delta + HP + hidden Laowu + tamed/home)
+		LaowuCombatEvaluator.Assessment eval = LaowuDuelGoal.evaluateAgainst(cat, target, false);
+		if (eval.decision() == LaowuCombatEvaluator.TacticalDecision.RETREAT && cat.getHealth() <= cat.getMaxHealth() * 0.35F) {
+			cat.setTarget(null);
+			access.laowu$triggerRetreat(target, 60);
+			return;
+		}
 
 		int laowu = access.laowu$getLaowuValue();
 		double distSqr = cat.distanceToSqr(target);
@@ -123,6 +137,11 @@ public final class LaowuCombatGoal extends Goal {
 			return;
 		}
 
+		if (access.laowu$getActionState() == LaowuActionState.CHEW_GUM && access.laowu$getActionTicks() > 6) {
+			cat.getNavigation().stop();
+			return;
+		}
+
 		// Navigate swiftly toward target
 		if (--repathTicks <= 0) {
 			repathTicks = 5;
@@ -130,12 +149,13 @@ public final class LaowuCombatGoal extends Goal {
 			cat.getNavigation().moveTo(target, moveSpeed);
 		}
 
-		// Mid-range crouch-and-pounce!
-		if (pounceCooldown <= 0 && attackCooldown <= 0 && cat.onGround() && distSqr >= 6.8 && distSqr <= 34.0) {
+		// Mid-range crouch-and-pounce (extra eager when holding high ground!)
+		double pounceMin = eval.heightFactor() >= 0.14F ? 5.0 : 6.8;
+		if (pounceCooldown <= 0 && attackCooldown <= 0 && cat.onGround() && distSqr >= pounceMin && distSqr <= 34.0) {
 			access.laowu$startAction(LaowuActionState.POUNCE, LaowuActionState.POUNCE.defaultDurationTicks());
 			pounceWindupTicks = 5;
 			pounceHitApplied = false;
-			pounceCooldown = Math.max(55, 110 - laowu / 2);
+			pounceCooldown = Math.max(50, 110 - laowu / 2);
 			return;
 		}
 
@@ -154,13 +174,18 @@ public final class LaowuCombatGoal extends Goal {
 			}
 
 			if (comboRemaining > 0) {
-				attackCooldown = 5; // Snappy cat-slap follow-up!
+				attackCooldown = 5;
 			} else {
 				attackCooldown = LaowuTemperament.attackCooldownTicks(laowu);
-				// Agile feline sidestep/hop back after combo finish
 				if (cat.onGround() && cat.getRandom().nextFloat() < 0.45F) {
 					Vec3 away = cat.position().subtract(target.position()).normalize();
 					cat.setDeltaMovement(away.x * 0.28, 0.18, away.z * 0.28);
+				}
+				// Iconic mid-battle chew-gum pause for sassy/high-XM cats!
+				if (chewCooldown <= 0 && laowu >= 50 && cat.getRandom().nextFloat() < 0.28F) {
+					access.laowu$playChewGum(target);
+					chewCooldown = 80;
+					attackCooldown = Math.max(attackCooldown, 24);
 				}
 			}
 		}
@@ -190,7 +215,6 @@ public final class LaowuCombatGoal extends Goal {
 			);
 
 			if (!target.isAlive()) {
-				// Victorious brawl slightly raises hidden Laowu XM value!
 				access.laowu$adjustLaowuValue(2);
 			}
 		}

@@ -1,22 +1,61 @@
 {
   "display": {
-    "icon": { "id": "laowu:cat_nest" },
-    "title": { "translate": "advancement.laowu.root.title" },
-    "description": { "translate": "advancement.laowu.root.description" },
+    "icon": {
+      "id": "laowu:cat_nest"
+    },
+    "title": {
+      "translate": "advancement.laowu.root.title"
+    },
+    "description": {
+      "translate": "advancement.laowu.root.description"
+    },
     "background": "minecraft:block/oak_planks",
     "frame": "task",
     "show_toast": true,
-    "announce_to_chat": true,
+    "announce_to_chat": false,
     "hidden": false
   },
   "criteria": {
-    "craft_nest": {
+    "tame_cat": {
+      "trigger": "minecraft:tame_animal"
+    },
+    "got_fish": {
       "trigger": "minecraft:inventory_changed",
       "conditions": {
         "items": [
-          { "items": "laowu:cat_nest" }
+          {
+            "items": "#minecraft:fishes"
+          }
+        ]
+      }
+    },
+    "got_nest": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "laowu:cat_nest"
+          }
+        ]
+      }
+    },
+    "got_whisper": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "laowu:elder_whisper"
+          }
         ]
       }
     }
-  }
+  },
+  "requirements": [
+    [
+      "tame_cat",
+      "got_fish",
+      "got_nest",
+      "got_whisper"
+    ]
+  ]
 }

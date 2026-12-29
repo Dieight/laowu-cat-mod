@@ -1,6 +1,6 @@
 {
   "model": {
     "type": "minecraft:model",
-    "model": "laowu:block/cat_nest_idle"
+    "model": "laowu:block/cat_nest_item"
   }
 }

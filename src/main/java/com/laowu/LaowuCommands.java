@@ -17,7 +17,7 @@ import net.minecraft.world.phys.AABB;
 
 /**
  * Operator/testing commands under {@code /laowu} for verifying hidden Laowu value tiers,
- * triggering hiss showcases, and fast-forwarding nearby cat nest expeditions.
+ * triggering hiss/chew/duel showcases, and fast-forwarding nearby cat nest expeditions.
  */
 public final class LaowuCommands {
 	private LaowuCommands() {
@@ -66,6 +66,34 @@ public final class LaowuCommands {
 					ctx.getSource().sendSuccess(() -> Component.literal("已触发老吴哈气威慑喵！"), false);
 					return 1;
 				}))
+				.then(Commands.literal("chew").executes(ctx -> {
+					ServerPlayer player = ctx.getSource().getPlayerOrException();
+					Cat cat = findNearestCat(player, 12.0);
+					if (cat == null) {
+						ctx.getSource().sendFailure(Component.literal("附近 12 格内没有猫喵。"));
+						return 0;
+					}
+					((LaowuCatAccess) cat).laowu$playChewGum(player);
+					ctx.getSource().sendSuccess(() -> Component.literal("老吴开始嚼口香糖对峙啦喵！"), false);
+					return 1;
+				}))
+				.then(Commands.literal("duel").executes(ctx -> {
+					ServerPlayer player = ctx.getSource().getPlayerOrException();
+					List<Cat> cats = findNearestCats(player, 14.0);
+					if (cats.size() < 2) {
+						ctx.getSource().sendFailure(Component.literal("附近 14 格内至少需要 2 只猫才能开启基米斗喵。"));
+						return 0;
+					}
+					Cat a = cats.get(0);
+					Cat b = cats.get(1);
+					a.setOrderedToSit(false);
+					b.setOrderedToSit(false);
+					((LaowuCatAccess) a).laowu$startCatDuel(b, true);
+					((LaowuCatAccess) b).laowu$startCatDuel(a, true);
+					LaowuAdvancements.grant(player, "cat_duel");
+					ctx.getSource().sendSuccess(() -> Component.literal("基米斗开幕喵！"), false);
+					return 1;
+				}))
 				.then(Commands.literal("finish_nest").executes(ctx -> {
 					ServerPlayer player = ctx.getSource().getPlayerOrException();
 					BlockPos center = player.blockPosition();
@@ -83,9 +111,14 @@ public final class LaowuCommands {
 	}
 
 	private static Cat findNearestCat(ServerPlayer player, double radius) {
-		AABB box = player.getBoundingBox().inflate(radius);
-		List<Cat> cats = player.level().getEntitiesOfClass(Cat.class, box, Cat::isAlive);
-		cats.sort(Comparator.comparingDouble(player::distanceToSqr));
+		List<Cat> cats = findNearestCats(player, radius);
 		return cats.isEmpty() ? null : cats.getFirst();
+	}
+
+	private static List<Cat> findNearestCats(ServerPlayer player, double radius) {
+		AABB box = player.getBoundingBox().inflate(radius);
+		List<Cat> cats = player.level().getEntitiesOfClass(Cat.class, box, c -> c.isAlive() && !c.isBaby());
+		cats.sort(Comparator.comparingDouble(player::distanceToSqr));
+		return cats;
 	}
 }

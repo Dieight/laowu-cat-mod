@@ -1,0 +1,30 @@
+{
+  "parent": "laowu:root",
+  "display": {
+    "icon": {
+      "id": "laowu:cat_nest"
+    },
+    "title": {
+      "translate": "advancement.laowu.first_nest.title"
+    },
+    "description": {
+      "translate": "advancement.laowu.first_nest.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "obtained": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "laowu:cat_nest"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -13,6 +13,13 @@ public final class LaowuSounds {
 	public static final SoundEvent CAT_PACK_RUSTLE = register("entity.laowu.pack_rustle");
 	public static final SoundEvent CAT_RETURN_PURR = register("entity.laowu.return_purr");
 
+	// v2.0 additions: Elder Whisper ("老吴~"), confused chirp, duel yowl, chew-gum smacks, cozy nest rest purr
+	public static final SoundEvent ELDER_WHISPER = register("item.laowu.elder_whisper");
+	public static final SoundEvent CAT_CONFUSED = register("entity.laowu.confused");
+	public static final SoundEvent CAT_CHEW = register("entity.laowu.chew");
+	public static final SoundEvent CAT_DUEL_YOWL = register("entity.laowu.duel_yowl");
+	public static final SoundEvent CAT_REST_PURR = register("entity.laowu.rest_purr");
+
 	private LaowuSounds() {
 	}
 

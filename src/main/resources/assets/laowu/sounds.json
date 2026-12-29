@@ -2,42 +2,79 @@
   "entity.laowu.hiss": {
     "subtitle": "subtitles.laowu.entity.hiss",
     "sounds": [
-      { "name": "laowu:entity/laowu/cat_hiss_1", "volume": 0.95, "pitch": 1.0 },
-      { "name": "laowu:entity/laowu/cat_hiss_2", "volume": 1.0, "pitch": 1.0 },
-      { "name": "laowu:entity/laowu/cat_hiss_3", "volume": 1.0, "pitch": 0.98 }
+      "laowu:entity/laowu/cat_hiss_1",
+      "laowu:entity/laowu/cat_hiss_2",
+      "laowu:entity/laowu/cat_hiss_3"
     ]
   },
   "entity.laowu.growl": {
     "subtitle": "subtitles.laowu.entity.growl",
     "sounds": [
-      { "name": "laowu:entity/laowu/cat_growl_1", "volume": 0.85, "pitch": 1.0 },
-      { "name": "laowu:entity/laowu/cat_growl_2", "volume": 0.85, "pitch": 0.96 }
+      "laowu:entity/laowu/cat_growl_1",
+      "laowu:entity/laowu/cat_growl_2"
     ]
   },
   "entity.laowu.swipe": {
     "subtitle": "subtitles.laowu.entity.swipe",
     "sounds": [
-      { "name": "laowu:entity/laowu/cat_swipe_1", "volume": 0.9, "pitch": 1.0 },
-      { "name": "laowu:entity/laowu/cat_swipe_2", "volume": 0.9, "pitch": 1.05 }
+      "laowu:entity/laowu/cat_swipe_1",
+      "laowu:entity/laowu/cat_swipe_2"
     ]
   },
   "entity.laowu.pounce": {
     "subtitle": "subtitles.laowu.entity.pounce",
     "sounds": [
-      { "name": "laowu:entity/laowu/cat_pounce_1", "volume": 0.95, "pitch": 1.0 },
-      { "name": "laowu:entity/laowu/cat_pounce_2", "volume": 0.95, "pitch": 0.98 }
+      "laowu:entity/laowu/cat_pounce_1",
+      "laowu:entity/laowu/cat_pounce_2"
     ]
   },
   "entity.laowu.pack_rustle": {
     "subtitle": "subtitles.laowu.entity.pack_rustle",
     "sounds": [
-      { "name": "laowu:entity/laowu/cat_pack_rustle", "volume": 0.9, "pitch": 1.0 }
+      "laowu:entity/laowu/cat_pack_rustle"
     ]
   },
   "entity.laowu.return_purr": {
     "subtitle": "subtitles.laowu.entity.return_purr",
     "sounds": [
-      { "name": "laowu:entity/laowu/cat_return_purr", "volume": 0.95, "pitch": 1.0 }
+      "laowu:entity/laowu/cat_return_purr"
+    ]
+  },
+  "item.laowu.elder_whisper": {
+    "subtitle": "subtitles.laowu.item.elder_whisper",
+    "sounds": [
+      "laowu:item/elder_whisper_1",
+      "laowu:item/elder_whisper_2",
+      "laowu:item/elder_whisper_3"
+    ]
+  },
+  "entity.laowu.confused": {
+    "subtitle": "subtitles.laowu.entity.confused",
+    "sounds": [
+      "laowu:entity/laowu/cat_confused_1",
+      "laowu:entity/laowu/cat_confused_2"
+    ]
+  },
+  "entity.laowu.chew": {
+    "subtitle": "subtitles.laowu.entity.chew",
+    "sounds": [
+      "laowu:entity/laowu/cat_chew_1",
+      "laowu:entity/laowu/cat_chew_2"
+    ]
+  },
+  "entity.laowu.duel_yowl": {
+    "subtitle": "subtitles.laowu.entity.duel_yowl",
+    "sounds": [
+      "laowu:entity/laowu/cat_duel_yowl_1",
+      "laowu:entity/laowu/cat_duel_yowl_2",
+      "laowu:entity/laowu/cat_duel_yowl_3"
+    ]
+  },
+  "entity.laowu.rest_purr": {
+    "subtitle": "subtitles.laowu.entity.rest_purr",
+    "sounds": [
+      "laowu:entity/laowu/cat_rest_purr_1",
+      "laowu:entity/laowu/cat_rest_purr_2"
     ]
   }
 }

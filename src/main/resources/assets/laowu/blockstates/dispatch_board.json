@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "laowu:block/dispatch_board"
+    },
+    "facing=east": {
+      "model": "laowu:block/dispatch_board",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "laowu:block/dispatch_board",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "laowu:block/dispatch_board",
+      "y": 270
+    }
+  }
+}

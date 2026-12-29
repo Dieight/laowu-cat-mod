@@ -1,0 +1,30 @@
+{
+  "parent": "laowu:first_nest",
+  "display": {
+    "icon": {
+      "id": "laowu:dispatch_board"
+    },
+    "title": {
+      "translate": "advancement.laowu.dispatch_board.title"
+    },
+    "description": {
+      "translate": "advancement.laowu.dispatch_board.description"
+    },
+    "frame": "goal",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "obtained": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "laowu:dispatch_board"
+          }
+        ]
+      }
+    }
+  }
+}

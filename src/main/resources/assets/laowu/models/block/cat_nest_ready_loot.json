@@ -1,0 +1,389 @@
+{
+  "textures": {
+    "particle": "laowu:block/cat_nest_side",
+    "wood": "laowu:block/cat_nest_side",
+    "bottom": "laowu:block/cat_nest_bottom",
+    "cushion": "laowu:block/cat_nest_top_idle",
+    "front": "laowu:block/cat_nest_front",
+    "props": "laowu:block/cat_nest_loot_props",
+    "flag": "laowu:block/cat_nest_top_away"
+  },
+  "elements": [
+    {
+      "from": [
+        3.0,
+        3.2,
+        8.2
+      ],
+      "to": [
+        7.6,
+        4.05,
+        12.6
+      ],
+      "rotation": {
+        "origin": [
+          5.3,
+          3.6,
+          10.4
+        ],
+        "axis": "y",
+        "angle": -22.5
+      },
+      "faces": {
+        "north": {
+          "uv": [
+            0,
+            0,
+            8,
+            8
+          ],
+          "texture": "#props"
+        },
+        "south": {
+          "uv": [
+            0,
+            0,
+            8,
+            8
+          ],
+          "texture": "#props"
+        },
+        "west": {
+          "uv": [
+            0,
+            0,
+            8,
+            8
+          ],
+          "texture": "#props"
+        },
+        "east": {
+          "uv": [
+            0,
+            0,
+            8,
+            8
+          ],
+          "texture": "#props"
+        },
+        "up": {
+          "uv": [
+            0,
+            0,
+            8,
+            8
+          ],
+          "texture": "#props"
+        },
+        "down": {
+          "uv": [
+            0,
+            0,
+            8,
+            8
+          ],
+          "texture": "#props"
+        }
+      }
+    },
+    {
+      "from": [
+        8.4,
+        3.2,
+        3.2
+      ],
+      "to": [
+        12.9,
+        5.1,
+        7.6
+      ],
+      "rotation": {
+        "origin": [
+          10.6,
+          4.1,
+          5.4
+        ],
+        "axis": "y",
+        "angle": 22.5
+      },
+      "faces": {
+        "north": {
+          "uv": [
+            8,
+            0,
+            16,
+            8
+          ],
+          "texture": "#props"
+        },
+        "south": {
+          "uv": [
+            8,
+            0,
+            16,
+            8
+          ],
+          "texture": "#props"
+        },
+        "west": {
+          "uv": [
+            8,
+            0,
+            16,
+            8
+          ],
+          "texture": "#props"
+        },
+        "east": {
+          "uv": [
+            8,
+            0,
+            16,
+            8
+          ],
+          "texture": "#props"
+        },
+        "up": {
+          "uv": [
+            8,
+            0,
+            16,
+            8
+          ],
+          "texture": "#props"
+        },
+        "down": {
+          "uv": [
+            8,
+            0,
+            16,
+            8
+          ],
+          "texture": "#props"
+        }
+      }
+    },
+    {
+      "from": [
+        9.8,
+        5.1,
+        4.6
+      ],
+      "to": [
+        11.4,
+        5.7,
+        6.2
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            11,
+            2,
+            13,
+            5
+          ],
+          "texture": "#props"
+        },
+        "south": {
+          "uv": [
+            11,
+            2,
+            13,
+            5
+          ],
+          "texture": "#props"
+        },
+        "west": {
+          "uv": [
+            11,
+            2,
+            13,
+            5
+          ],
+          "texture": "#props"
+        },
+        "east": {
+          "uv": [
+            11,
+            2,
+            13,
+            5
+          ],
+          "texture": "#props"
+        },
+        "up": {
+          "uv": [
+            11,
+            2,
+            13,
+            5
+          ],
+          "texture": "#props"
+        },
+        "down": {
+          "uv": [
+            11,
+            2,
+            13,
+            5
+          ],
+          "texture": "#props"
+        }
+      }
+    },
+    {
+      "from": [
+        8.2,
+        3.2,
+        9.4
+      ],
+      "to": [
+        12.2,
+        3.85,
+        11.4
+      ],
+      "rotation": {
+        "origin": [
+          10.2,
+          3.5,
+          10.4
+        ],
+        "axis": "y",
+        "angle": 22.5
+      },
+      "faces": {
+        "north": {
+          "uv": [
+            0,
+            8,
+            8,
+            16
+          ],
+          "texture": "#props"
+        },
+        "south": {
+          "uv": [
+            0,
+            8,
+            8,
+            16
+          ],
+          "texture": "#props"
+        },
+        "west": {
+          "uv": [
+            0,
+            8,
+            8,
+            16
+          ],
+          "texture": "#props"
+        },
+        "east": {
+          "uv": [
+            0,
+            8,
+            8,
+            16
+          ],
+          "texture": "#props"
+        },
+        "up": {
+          "uv": [
+            0,
+            8,
+            8,
+            16
+          ],
+          "texture": "#props"
+        },
+        "down": {
+          "uv": [
+            0,
+            8,
+            8,
+            16
+          ],
+          "texture": "#props"
+        }
+      }
+    },
+    {
+      "from": [
+        4.0,
+        3.2,
+        4.2
+      ],
+      "to": [
+        5.8,
+        4.35,
+        6.0
+      ],
+      "rotation": {
+        "origin": [
+          4.9,
+          3.8,
+          5.1
+        ],
+        "axis": "y",
+        "angle": 22.5
+      },
+      "faces": {
+        "north": {
+          "uv": [
+            8,
+            8,
+            16,
+            16
+          ],
+          "texture": "#props"
+        },
+        "south": {
+          "uv": [
+            8,
+            8,
+            16,
+            16
+          ],
+          "texture": "#props"
+        },
+        "west": {
+          "uv": [
+            8,
+            8,
+            16,
+            16
+          ],
+          "texture": "#props"
+        },
+        "east": {
+          "uv": [
+            8,
+            8,
+            16,
+            16
+          ],
+          "texture": "#props"
+        },
+        "up": {
+          "uv": [
+            8,
+            8,
+            16,
+            16
+          ],
+          "texture": "#props"
+        },
+        "down": {
+          "uv": [
+            8,
+            8,
+            16,
+            16
+          ],
+          "texture": "#props"
+        }
+      }
+    }
+  ]
+}

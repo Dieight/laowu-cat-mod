@@ -1,16 +1,209 @@
 {
-  "variants": {
-    "facing=north,nest_state=idle":  { "model": "laowu:block/cat_nest_idle" },
-    "facing=east,nest_state=idle":   { "model": "laowu:block/cat_nest_idle", "y": 90 },
-    "facing=south,nest_state=idle":  { "model": "laowu:block/cat_nest_idle", "y": 180 },
-    "facing=west,nest_state=idle":   { "model": "laowu:block/cat_nest_idle", "y": 270 },
-    "facing=north,nest_state=away":  { "model": "laowu:block/cat_nest_away" },
-    "facing=east,nest_state=away":   { "model": "laowu:block/cat_nest_away", "y": 90 },
-    "facing=south,nest_state=away":  { "model": "laowu:block/cat_nest_away", "y": 180 },
-    "facing=west,nest_state=away":   { "model": "laowu:block/cat_nest_away", "y": 270 },
-    "facing=north,nest_state=ready": { "model": "laowu:block/cat_nest_ready" },
-    "facing=east,nest_state=ready":  { "model": "laowu:block/cat_nest_ready", "y": 90 },
-    "facing=south,nest_state=ready": { "model": "laowu:block/cat_nest_ready", "y": 180 },
-    "facing=west,nest_state=ready":  { "model": "laowu:block/cat_nest_ready", "y": 270 }
-  }
+  "multipart": [
+    {
+      "apply": {
+        "model": "laowu:block/cat_nest_base"
+      }
+    },
+    {
+      "when": {
+        "north": "false"
+      },
+      "apply": {
+        "model": "laowu:block/cat_nest_wall_north"
+      }
+    },
+    {
+      "when": {
+        "south": "false"
+      },
+      "apply": {
+        "model": "laowu:block/cat_nest_wall_south"
+      }
+    },
+    {
+      "when": {
+        "west": "false"
+      },
+      "apply": {
+        "model": "laowu:block/cat_nest_wall_west"
+      }
+    },
+    {
+      "when": {
+        "east": "false"
+      },
+      "apply": {
+        "model": "laowu:block/cat_nest_wall_east"
+      }
+    },
+    {
+      "when": {
+        "north": "true"
+      },
+      "apply": {
+        "model": "laowu:block/cat_nest_cushion_north"
+      }
+    },
+    {
+      "when": {
+        "south": "true"
+      },
+      "apply": {
+        "model": "laowu:block/cat_nest_cushion_south"
+      }
+    },
+    {
+      "when": {
+        "west": "true"
+      },
+      "apply": {
+        "model": "laowu:block/cat_nest_cushion_west"
+      }
+    },
+    {
+      "when": {
+        "east": "true"
+      },
+      "apply": {
+        "model": "laowu:block/cat_nest_cushion_east"
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "north": "false"
+          },
+          {
+            "west": "false"
+          }
+        ]
+      },
+      "apply": {
+        "model": "laowu:block/cat_nest_post_nw"
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "north": "false"
+          },
+          {
+            "east": "false"
+          }
+        ]
+      },
+      "apply": {
+        "model": "laowu:block/cat_nest_post_ne"
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "south": "false"
+          },
+          {
+            "west": "false"
+          }
+        ]
+      },
+      "apply": {
+        "model": "laowu:block/cat_nest_post_sw"
+      }
+    },
+    {
+      "when": {
+        "OR": [
+          {
+            "south": "false"
+          },
+          {
+            "east": "false"
+          }
+        ]
+      },
+      "apply": {
+        "model": "laowu:block/cat_nest_post_se"
+      }
+    },
+    {
+      "when": {
+        "AND": [
+          {
+            "north": "true"
+          },
+          {
+            "west": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "laowu:block/cat_nest_cushion_nw"
+      }
+    },
+    {
+      "when": {
+        "AND": [
+          {
+            "north": "true"
+          },
+          {
+            "east": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "laowu:block/cat_nest_cushion_ne"
+      }
+    },
+    {
+      "when": {
+        "AND": [
+          {
+            "south": "true"
+          },
+          {
+            "west": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "laowu:block/cat_nest_cushion_sw"
+      }
+    },
+    {
+      "when": {
+        "AND": [
+          {
+            "south": "true"
+          },
+          {
+            "east": "true"
+          }
+        ]
+      },
+      "apply": {
+        "model": "laowu:block/cat_nest_cushion_se"
+      }
+    },
+    {
+      "when": {
+        "nest_state": "away"
+      },
+      "apply": {
+        "model": "laowu:block/cat_nest_away_flag"
+      }
+    },
+    {
+      "when": {
+        "nest_state": "ready"
+      },
+      "apply": {
+        "model": "laowu:block/cat_nest_ready_loot"
+      }
+    }
+  ]
 }

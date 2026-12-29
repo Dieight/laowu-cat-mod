@@ -1,5 +1,10 @@
 package com.laowu;
 
+import com.laowu.board.DispatchBoardBlock;
+import com.laowu.board.DispatchBoardBlockEntity;
+import com.laowu.board.DispatchBoardMenu;
+import com.laowu.board.DispatchBoardSyncData;
+import com.laowu.item.ElderWhisperItem;
 import com.laowu.nest.CatNestBlock;
 import com.laowu.nest.CatNestBlockEntity;
 import com.laowu.nest.CatNestMenu;
@@ -24,10 +29,15 @@ import net.minecraft.world.level.block.state.BlockBehaviour;
 public final class LaowuBlocksAndItems {
 	public static final Identifier CAT_NEST_ID = Identifier.fromNamespaceAndPath(LaowuMod.MOD_ID, "cat_nest");
 	public static final Identifier DIARY_ID = Identifier.fromNamespaceAndPath(LaowuMod.MOD_ID, "expedition_diary");
+	public static final Identifier ELDER_WHISPER_ID = Identifier.fromNamespaceAndPath(LaowuMod.MOD_ID, "elder_whisper");
+	public static final Identifier DISPATCH_BOARD_ID = Identifier.fromNamespaceAndPath(LaowuMod.MOD_ID, "dispatch_board");
 
 	public static final ResourceKey<Block> CAT_NEST_BLOCK_KEY = ResourceKey.create(Registries.BLOCK, CAT_NEST_ID);
 	public static final ResourceKey<Item> CAT_NEST_ITEM_KEY = ResourceKey.create(Registries.ITEM, CAT_NEST_ID);
 	public static final ResourceKey<Item> DIARY_ITEM_KEY = ResourceKey.create(Registries.ITEM, DIARY_ID);
+	public static final ResourceKey<Item> ELDER_WHISPER_ITEM_KEY = ResourceKey.create(Registries.ITEM, ELDER_WHISPER_ID);
+	public static final ResourceKey<Block> DISPATCH_BOARD_BLOCK_KEY = ResourceKey.create(Registries.BLOCK, DISPATCH_BOARD_ID);
+	public static final ResourceKey<Item> DISPATCH_BOARD_ITEM_KEY = ResourceKey.create(Registries.ITEM, DISPATCH_BOARD_ID);
 
 	public static final CatNestBlock CAT_NEST = Registry.register(
 		BuiltInRegistries.BLOCK,
@@ -45,10 +55,32 @@ public final class LaowuBlocksAndItems {
 		new BlockItem(CAT_NEST, new Item.Properties().setId(CAT_NEST_ITEM_KEY).useBlockDescriptionPrefix())
 	);
 
+	public static final DispatchBoardBlock DISPATCH_BOARD = Registry.register(
+		BuiltInRegistries.BLOCK,
+		DISPATCH_BOARD_BLOCK_KEY,
+		new DispatchBoardBlock(BlockBehaviour.Properties.of()
+			.setId(DISPATCH_BOARD_BLOCK_KEY)
+			.strength(1.6F, 3.0F)
+			.sound(BlockSoundSets.WOOD)
+			.noOcclusion())
+	);
+
+	public static final Item DISPATCH_BOARD_ITEM = Registry.register(
+		BuiltInRegistries.ITEM,
+		DISPATCH_BOARD_ITEM_KEY,
+		new BlockItem(DISPATCH_BOARD, new Item.Properties().setId(DISPATCH_BOARD_ITEM_KEY).useBlockDescriptionPrefix())
+	);
+
 	public static final Item EXPEDITION_DIARY = Registry.register(
 		BuiltInRegistries.ITEM,
 		DIARY_ITEM_KEY,
 		new ExpeditionDiaryItem(new Item.Properties().setId(DIARY_ITEM_KEY).stacksTo(1))
+	);
+
+	public static final Item ELDER_WHISPER = Registry.register(
+		BuiltInRegistries.ITEM,
+		ELDER_WHISPER_ITEM_KEY,
+		new ElderWhisperItem(new Item.Properties().setId(ELDER_WHISPER_ITEM_KEY).stacksTo(1))
 	);
 
 	public static final BlockEntityType<CatNestBlockEntity> CAT_NEST_BE = Registry.register(
@@ -57,10 +89,22 @@ public final class LaowuBlocksAndItems {
 		FabricBlockEntityTypeBuilder.create(CatNestBlockEntity::new, CAT_NEST).build()
 	);
 
+	public static final BlockEntityType<DispatchBoardBlockEntity> DISPATCH_BOARD_BE = Registry.register(
+		BuiltInRegistries.BLOCK_ENTITY_TYPE,
+		DISPATCH_BOARD_ID,
+		FabricBlockEntityTypeBuilder.create(DispatchBoardBlockEntity::new, DISPATCH_BOARD).build()
+	);
+
 	public static final ExtendedMenuType<CatNestMenu, CatNestSyncData> CAT_NEST_MENU = Registry.register(
 		BuiltInRegistries.MENU,
 		CAT_NEST_ID,
 		new ExtendedMenuType<>(CatNestMenu::new, CatNestSyncData.STREAM_CODEC)
+	);
+
+	public static final ExtendedMenuType<DispatchBoardMenu, DispatchBoardSyncData> DISPATCH_BOARD_MENU = Registry.register(
+		BuiltInRegistries.MENU,
+		DISPATCH_BOARD_ID,
+		new ExtendedMenuType<>(DispatchBoardMenu::new, DispatchBoardSyncData.STREAM_CODEC)
 	);
 
 	private LaowuBlocksAndItems() {
@@ -69,9 +113,11 @@ public final class LaowuBlocksAndItems {
 	public static void init() {
 		CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.FUNCTIONAL_BLOCKS).register(output -> {
 			output.accept(CAT_NEST_ITEM);
+			output.accept(DISPATCH_BOARD_ITEM);
 		});
 		CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.TOOLS_AND_UTILITIES).register(output -> {
 			output.accept(EXPEDITION_DIARY);
+			output.accept(ELDER_WHISPER);
 		});
 	}
 }

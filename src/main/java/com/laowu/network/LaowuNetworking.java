@@ -1,6 +1,8 @@
 package com.laowu.network;
 
 import com.laowu.LaowuMod;
+import com.laowu.board.DispatchBoardBlockEntity;
+import com.laowu.board.DispatchBoardSyncData;
 import com.laowu.expedition.ExpeditionTerrain;
 import com.laowu.nest.CatNestBlockEntity;
 import com.laowu.nest.CatNestSyncData;
@@ -11,12 +13,20 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class LaowuNetworking {
 	public static final int ACTION_DISPATCH = 0;
 	public static final int ACTION_RECALL = 1;
 	public static final int ACTION_SELECT_TERRAIN = 2;
+
+	public static final int BOARD_SCAN_NEARBY = 0;
+	public static final int BOARD_REFRESH = 1;
+	public static final int BOARD_REMOTE_TERRAIN = 2;
+	public static final int BOARD_REMOTE_DISPATCH = 3;
+	public static final int BOARD_REMOTE_RECALL = 4;
+	public static final int BOARD_UNBIND_NEST = 5;
 
 	public record NestActionPayload(BlockPos nestPos, int action, int terrainId) implements CustomPacketPayload {
 		public static final Type<NestActionPayload> TYPE =
@@ -64,12 +74,61 @@ public final class LaowuNetworking {
 		}
 	}
 
+	public record BoardActionPayload(BlockPos boardPos, BlockPos targetNestPos, int action, int value) implements CustomPacketPayload {
+		public static final Type<BoardActionPayload> TYPE =
+			new Type<>(Identifier.fromNamespaceAndPath(LaowuMod.MOD_ID, "board_action"));
+
+		public static final StreamCodec<RegistryFriendlyByteBuf, BoardActionPayload> STREAM_CODEC = new StreamCodec<>() {
+			@Override
+			public BoardActionPayload decode(RegistryFriendlyByteBuf buf) {
+				return new BoardActionPayload(buf.readBlockPos(), buf.readBlockPos(), buf.readVarInt(), buf.readVarInt());
+			}
+
+			@Override
+			public void encode(RegistryFriendlyByteBuf buf, BoardActionPayload payload) {
+				buf.writeBlockPos(payload.boardPos);
+				buf.writeBlockPos(payload.targetNestPos);
+				buf.writeVarInt(payload.action);
+				buf.writeVarInt(payload.value);
+			}
+		};
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+	}
+
+	public record BoardSyncPayload(DispatchBoardSyncData data) implements CustomPacketPayload {
+		public static final Type<BoardSyncPayload> TYPE =
+			new Type<>(Identifier.fromNamespaceAndPath(LaowuMod.MOD_ID, "board_sync"));
+
+		public static final StreamCodec<RegistryFriendlyByteBuf, BoardSyncPayload> STREAM_CODEC = new StreamCodec<>() {
+			@Override
+			public BoardSyncPayload decode(RegistryFriendlyByteBuf buf) {
+				return new BoardSyncPayload(DispatchBoardSyncData.STREAM_CODEC.decode(buf));
+			}
+
+			@Override
+			public void encode(RegistryFriendlyByteBuf buf, BoardSyncPayload payload) {
+				DispatchBoardSyncData.STREAM_CODEC.encode(buf, payload.data);
+			}
+		};
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+	}
+
 	private LaowuNetworking() {
 	}
 
 	public static void registerPayloadsAndServerReceivers() {
 		PayloadTypeRegistry.serverboundPlay().register(NestActionPayload.TYPE, NestActionPayload.STREAM_CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(NestSyncPayload.TYPE, NestSyncPayload.STREAM_CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(BoardActionPayload.TYPE, BoardActionPayload.STREAM_CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(BoardSyncPayload.TYPE, BoardSyncPayload.STREAM_CODEC);
 
 		ServerPlayNetworking.registerGlobalReceiver(NestActionPayload.TYPE, (payload, context) -> {
 			ServerPlayer player = context.player();
@@ -92,11 +151,47 @@ public final class LaowuNetworking {
 				}
 			});
 		});
+
+		ServerPlayNetworking.registerGlobalReceiver(BoardActionPayload.TYPE, (payload, context) -> {
+			ServerPlayer player = context.player();
+			context.server().execute(() -> {
+				if (player.blockPosition().distSqr(payload.boardPos()) > 144.0) {
+					return;
+				}
+				if (!(player.level() instanceof ServerLevel serverLevel)
+					|| !(serverLevel.getBlockEntity(payload.boardPos()) instanceof DispatchBoardBlockEntity board)) {
+					return;
+				}
+				switch (payload.action()) {
+					case BOARD_SCAN_NEARBY -> {
+						board.scanAndBindNearbyNests(serverLevel, 32);
+						board.refreshAndSync(serverLevel);
+					}
+					case BOARD_REFRESH -> board.refreshAndSync(serverLevel);
+					case BOARD_REMOTE_TERRAIN -> board.remoteSelectTerrain(player, payload.targetNestPos(), payload.value());
+					case BOARD_REMOTE_DISPATCH -> board.remoteDispatch(player, payload.targetNestPos(), payload.value());
+					case BOARD_REMOTE_RECALL -> board.remoteRecall(player, payload.targetNestPos());
+					case BOARD_UNBIND_NEST -> {
+						board.unbindNest(payload.targetNestPos());
+						board.refreshAndSync(serverLevel);
+					}
+					default -> {
+					}
+				}
+				syncBoardToPlayer(player, board.createSyncData());
+			});
+		});
 	}
 
 	public static void syncNestToPlayer(ServerPlayer player, CatNestSyncData data) {
 		if (ServerPlayNetworking.canSend(player, NestSyncPayload.TYPE)) {
 			ServerPlayNetworking.send(player, new NestSyncPayload(data));
+		}
+	}
+
+	public static void syncBoardToPlayer(ServerPlayer player, DispatchBoardSyncData data) {
+		if (ServerPlayNetworking.canSend(player, BoardSyncPayload.TYPE)) {
+			ServerPlayNetworking.send(player, new BoardSyncPayload(data));
 		}
 	}
 }

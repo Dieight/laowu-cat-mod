@@ -1,0 +1,23 @@
+{
+  "parent": "laowu:first_nest",
+  "display": {
+    "icon": {
+      "id": "minecraft:cod"
+    },
+    "title": {
+      "translate": "advancement.laowu.nest_rest.title"
+    },
+    "description": {
+      "translate": "advancement.laowu.nest_rest.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

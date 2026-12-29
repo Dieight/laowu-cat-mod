@@ -2,6 +2,7 @@ package com.laowu.nest;
 
 import com.laowu.LaowuBlocksAndItems;
 import com.laowu.LaowuSounds;
+import com.laowu.board.BoardNestEntry;
 import com.laowu.cat.LaowuCatAccess;
 import com.laowu.cat.LaowuTemperament;
 import com.laowu.expedition.ConvertTableCompat;
@@ -94,6 +95,12 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 	private CompoundTag storedCatNbt;
 	private String lastDiarySummary = "";
 
+	// Persistent Cat <-> Nest binding (v1.1.0)
+	@Nullable
+	private UUID boundCatUuid;
+	private String boundCatName = "";
+	private int boundCatLaowu = 50;
+
 	// Cached nearby candidate cat info for GUI display when idle
 	@Nullable
 	private UUID candidateCatUuid;
@@ -176,6 +183,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		}
 
 		LaowuCatAccess access = (LaowuCatAccess) cat;
+		bindCat(cat);
 		int laowuVal = access.laowu$getLaowuValue();
 		int duration = food.effectiveDurationTicks(terrain, laowuVal, LaowuTemperament.expeditionSpeedMultiplier(laowuVal));
 
@@ -376,6 +384,8 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		// Restore the cat right beside/atop its cozy nest!
 		Cat restored = restoreStoredCat(serverLevel, outcome != null ? outcome.laowuDeltaApplied() : 0);
 		if (restored != null) {
+			bindCat(restored);
+			((LaowuCatAccess) restored).laowu$setRestDesireTicks(600); // curl up in bound nest to rest & recover!
 			this.candidateCatUuid = restored.getUUID();
 			this.candidateCatName = this.activeCatName;
 			this.candidateCatLaowu = ((LaowuCatAccess) restored).laowu$getLaowuValue();
@@ -560,6 +570,136 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		setChanged();
 	}
 
+	public void bindCat(Cat cat) {
+		if (this.level instanceof ServerLevel serverLevel) {
+			BlockPos prev = ((LaowuCatAccess) cat).laowu$getBoundNestPos();
+			if (prev != null && !prev.equals(this.worldPosition) && serverLevel.isLoaded(prev)
+				&& serverLevel.getBlockEntity(prev) instanceof CatNestBlockEntity otherNest
+				&& cat.getUUID().equals(otherNest.boundCatUuid)) {
+				otherNest.boundCatUuid = null;
+				otherNest.boundCatName = "";
+				otherNest.setChanged();
+			}
+		}
+		((LaowuCatAccess) cat).laowu$setBoundNestPos(this.worldPosition);
+		this.boundCatUuid = cat.getUUID();
+		this.boundCatName = cat.hasCustomName() ? cat.getCustomName().getString() : Component.translatable("laowu.default_cat_name").getString();
+		this.boundCatLaowu = ((LaowuCatAccess) cat).laowu$getLaowuValue();
+		rememberCandidateCat(cat);
+		setChanged();
+	}
+
+	public void unbindCat() {
+		if (this.level instanceof ServerLevel serverLevel && this.boundCatUuid != null) {
+			Entity entity = serverLevel.getEntity(this.boundCatUuid);
+			if (entity instanceof Cat cat && this.worldPosition.equals(((LaowuCatAccess) cat).laowu$getBoundNestPos())) {
+				((LaowuCatAccess) cat).laowu$setBoundNestPos(null);
+			}
+		}
+		this.boundCatUuid = null;
+		this.boundCatName = "";
+		setChanged();
+	}
+
+	public @Nullable UUID getBoundCatUuid() {
+		return this.boundCatUuid;
+	}
+
+	public BoardNestEntry createBoardEntry(ServerLevel serverLevel) {
+		int lootSlots = 0;
+		for (int i = LOOT_START; i < TOTAL_SLOTS; i++) {
+			if (!this.items.get(i).isEmpty()) {
+				lootSlots++;
+			}
+		}
+		ItemStack food = this.items.get(SLOT_FOOD);
+		boolean foodOk = FoodBonusRegistry.isAcceptedExpeditionFood(food);
+		int foodCount = food.isEmpty() ? 0 : food.getCount();
+
+		Cat liveCat = null;
+		if (this.boundCatUuid != null) {
+			Entity e = serverLevel.getEntity(this.boundCatUuid);
+			if (e instanceof Cat c && c.isAlive()) {
+				liveCat = c;
+			}
+		}
+		if (liveCat == null && this.boundCatUuid == null && !this.expeditionActive && !this.awaitingDeparture) {
+			List<Cat> nearby = serverLevel.getEntitiesOfClass(Cat.class, new AABB(this.worldPosition).inflate(8.0, 4.0, 8.0),
+				c -> {
+					if (!c.isAlive() || !c.isTame() || ((LaowuCatAccess) c).laowu$isDeparting()) {
+						return false;
+					}
+					BlockPos otherBound = ((LaowuCatAccess) c).laowu$getBoundNestPos();
+					return otherBound == null || otherBound.equals(this.worldPosition);
+				});
+			if (!nearby.isEmpty()) {
+				liveCat = nearby.getFirst();
+			}
+		}
+
+		String catName;
+		int laowuVal;
+		float hp = 0.0F;
+		float maxHp = 0.0F;
+		boolean hasBound = this.boundCatUuid != null;
+		if (this.expeditionActive || this.awaitingDeparture) {
+			catName = this.activeCatName;
+			laowuVal = this.activeCatLaowuValue;
+		} else if (liveCat != null) {
+			catName = liveCat.hasCustomName() ? liveCat.getCustomName().getString() : Component.translatable("laowu.default_cat_name").getString();
+			laowuVal = ((LaowuCatAccess) liveCat).laowu$getLaowuValue();
+			hp = liveCat.getHealth();
+			maxHp = liveCat.getMaxHealth();
+			if (liveCat.getUUID().equals(this.boundCatUuid)) {
+				this.boundCatName = catName;
+				this.boundCatLaowu = laowuVal;
+			}
+		} else if (hasBound) {
+			catName = this.boundCatName;
+			laowuVal = this.boundCatLaowu;
+		} else {
+			catName = this.candidateCatName == null ? "" : this.candidateCatName;
+			laowuVal = this.candidateCatLaowu;
+		}
+
+		int status;
+		if (this.awaitingDeparture) {
+			status = BoardNestEntry.STATUS_DEPARTING;
+		} else if (this.expeditionActive) {
+			status = BoardNestEntry.STATUS_AWAY;
+		} else if (liveCat != null && ((LaowuCatAccess) liveCat).laowu$isInDuel()) {
+			status = BoardNestEntry.STATUS_DUELING;
+		} else if (liveCat != null && ((LaowuCatAccess) liveCat).laowu$isRestingInNest()) {
+			status = BoardNestEntry.STATUS_RESTING;
+		} else if (hasLootWaiting()) {
+			status = BoardNestEntry.STATUS_READY;
+		} else {
+			status = BoardNestEntry.STATUS_IDLE;
+		}
+
+		String tempKey = (catName != null && !catName.isEmpty())
+			? LaowuTemperament.tier(laowuVal).translationKey()
+			: "";
+
+		return new BoardNestEntry(
+			this.worldPosition,
+			catName == null ? "" : catName,
+			tempKey,
+			status,
+			this.selectedTerrainId,
+			this.remainingTicks,
+			this.totalTicks,
+			lootSlots,
+			this.pendingLoot.size(),
+			foodCount,
+			foodOk,
+			hp,
+			maxHp,
+			hasBound,
+			this.lastDiarySummary == null ? "" : this.lastDiarySummary
+		);
+	}
+
 	public void rememberCandidateCat(Cat cat) {
 		this.candidateCatUuid = cat.getUUID();
 		this.candidateCatName = cat.hasCustomName() ? cat.getCustomName().getString() : Component.translatable("laowu.default_cat_name").getString();
@@ -581,6 +721,15 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 
 	@Nullable
 	private Cat findEligibleCat(Level level, Player owner) {
+		// Prefer this nest's bound cat first if alive, owned, and within 16 blocks
+		if (this.boundCatUuid != null && level instanceof ServerLevel serverLevel) {
+			Entity bound = serverLevel.getEntity(this.boundCatUuid);
+			if (bound instanceof Cat cat && cat.isAlive() && cat.isTame() && cat.isOwnedBy(owner)
+				&& !((LaowuCatAccess) cat).laowu$isDeparting()
+				&& this.worldPosition.distToCenterSqr(cat.position()) <= 256.0) {
+				return cat;
+			}
+		}
 		AABB area = new AABB(this.worldPosition).inflate(10.0, 5.0, 10.0);
 		List<Cat> cats = level.getEntitiesOfClass(Cat.class, area, c ->
 			c.isAlive() && c.isTame() && c.isOwnedBy(owner) && !((LaowuCatAccess) c).laowu$isDeparting()
@@ -693,6 +842,11 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		if (this.departingCatUuid != null) {
 			output.putString("DepartingCatUuid", this.departingCatUuid.toString());
 		}
+		if (this.boundCatUuid != null) {
+			output.putString("BoundCatUuid", this.boundCatUuid.toString());
+			output.putString("BoundCatName", this.boundCatName == null ? "" : this.boundCatName);
+			output.putInt("BoundCatLaowu", this.boundCatLaowu);
+		}
 		if (this.storedCatNbt != null) {
 			output.store("StoredCatNbt", CompoundTag.CODEC, this.storedCatNbt);
 		}
@@ -732,6 +886,9 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 
 		this.activeOwnerUuid = parseUuid(input.getStringOr("ActiveOwnerUuid", ""));
 		this.departingCatUuid = parseUuid(input.getStringOr("DepartingCatUuid", ""));
+		this.boundCatUuid = parseUuid(input.getStringOr("BoundCatUuid", ""));
+		this.boundCatName = input.getStringOr("BoundCatName", "");
+		this.boundCatLaowu = input.getIntOr("BoundCatLaowu", 50);
 		this.storedCatNbt = input.read("StoredCatNbt", CompoundTag.CODEC).orElse(null);
 
 		this.pendingLoot.clear();

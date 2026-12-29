@@ -34,15 +34,17 @@ public record LaowuRenderData(
 	/** 0..1 ear flatten intensity for authentic feline airplane ears ("飞机耳"). */
 	public float earFlatten() {
 		float base = LaowuTemperament.baselineEarFlatten(laowuValue);
-		if (actionState == LaowuActionState.HISS) {
-			float p = actionProgress();
-			float env = envelope(p, 0.14F, 0.78F);
-			return Math.max(base, Math.min(1.0F, 0.35F + 0.65F * env));
-		}
-		if (actionState.isCombatAction()) {
-			return Math.max(base, 0.85F);
-		}
-		return base;
+		return switch (actionState) {
+			case HISS -> {
+				float env = envelope(actionProgress(), 0.14F, 0.78F);
+				yield Math.max(base, Math.min(1.0F, 0.35F + 0.65F * env));
+			}
+			case CHEW_GUM -> Math.max(base, 0.88F);
+			case FLEE -> 1.0F;
+			case CONFUSED -> 0.0F; // handled asymmetrically in AdultFelineModelMixin
+			case NEST_REST -> 0.18F;
+			default -> actionState.isCombatAction() ? Math.max(base, 0.90F) : base;
+		};
 	}
 
 	/** Smooth attack-hold-release envelope in [0, 1]. */

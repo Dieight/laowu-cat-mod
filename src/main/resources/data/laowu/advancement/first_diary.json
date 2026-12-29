@@ -1,20 +1,28 @@
 {
-  "parent": "laowu:root",
+  "parent": "laowu:first_nest",
   "display": {
-    "icon": { "id": "laowu:expedition_diary" },
-    "title": { "translate": "advancement.laowu.first_diary.title" },
-    "description": { "translate": "advancement.laowu.first_diary.description" },
+    "icon": {
+      "id": "laowu:expedition_diary"
+    },
+    "title": {
+      "translate": "advancement.laowu.first_diary.title"
+    },
+    "description": {
+      "translate": "advancement.laowu.first_diary.description"
+    },
     "frame": "goal",
     "show_toast": true,
     "announce_to_chat": true,
     "hidden": false
   },
   "criteria": {
-    "got_diary": {
+    "obtained": {
       "trigger": "minecraft:inventory_changed",
       "conditions": {
         "items": [
-          { "items": "laowu:expedition_diary" }
+          {
+            "items": "laowu:expedition_diary"
+          }
         ]
       }
     }
