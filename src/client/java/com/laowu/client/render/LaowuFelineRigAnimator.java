@@ -621,11 +621,13 @@ public final class LaowuFelineRigAnimator {
 		LaowuRenderData data = state.getDataOrDefault(LaowuRenderData.KEY, LaowuRenderData.DEFAULT);
 		LaowuActionState act = data.carried() ? LaowuActionState.CARRIED : data.actionState();
 
-		// Base kitten pose
+		// Base kitten pose (reset scales cleanly each frame!)
 		rig.x = 0.0F; rig.y = 20.5F; rig.z = 0.5F;
 		rig.xRot = 0.0F; rig.yRot = 0.0F; rig.zRot = 0.0F;
+		rig.xScale = 1.0F; rig.yScale = 1.0F; rig.zScale = 1.0F;
 		spine.x = 0.0F; spine.y = 0.0F; spine.z = 0.0F;
 		spine.xRot = 0.0F; spine.yRot = 0.0F; spine.zRot = 0.0F;
+		spine.xScale = 1.0F; spine.yScale = 1.0F; spine.zScale = 1.0F;
 		neck.x = 0.0F; neck.y = -0.5F; neck.z = -3.625F;
 		neck.xRot = 0.0F; neck.yRot = 0.0F; neck.zRot = 0.0F;
 		head.x = 0.0F; head.y = 0.0F; head.z = 0.0F;
@@ -712,17 +714,27 @@ public final class LaowuFelineRigAnimator {
 				t1.xRot = 0.48F; // tiny tucked tail
 			}
 			case NEST_REST -> {
-				// Cozy tiny kitten loaf curled neatly in multi-kitten Cat Nest!
-				float breath = Mth.sin(state.ageInTicks * 0.14F + data.entityIdSalt()) * 0.08F;
-				rig.y = 22.05F + breath;
-				head.xRot = 0.26F;
-				head.zRot = ((data.entityIdSalt() & 1) == 0 ? 1.0F : -1.0F) * 0.18F;
-				fl.yScale = 0.45F; fr.yScale = 0.45F;
-				hl.yScale = 0.45F; hr.yScale = 0.45F;
-				fl.xRot = 1.15F; fr.xRot = 1.15F;
-				hl.xRot = -1.15F; hr.xRot = -1.15F;
-				t1.xRot = 0.10F;
-				t1.yRot = 0.72F + Mth.sin(state.ageInTicks * 0.09F) * 0.06F;
+				// Cozy compact curled-up kitten furball: fits cleanly inside its own 6x6px nest quadrant
+				// so up to 4 kittens share ONE Cat Nest with real visible separation and ZERO overlap/clipping!
+				float breath = Mth.sin(state.ageInTicks * 0.14F + data.entityIdSalt()) * 0.06F;
+				rig.xScale = 0.74F;
+				rig.yScale = 0.74F;
+				rig.zScale = 0.68F;
+				rig.y = 22.45F + breath;
+				rig.z = 0.15F;
+				neck.y = -0.35F;
+				neck.z = -2.45F;
+				neck.yRot = -0.68F; // curled snugly sideways like a tiny sleeping croissant!
+				head.xRot = 0.24F;
+				head.yRot = -0.18F;
+				head.zRot = ((data.entityIdSalt() & 1) == 0 ? 1.0F : -1.0F) * 0.16F;
+				fl.yScale = 0.35F; fr.yScale = 0.35F;
+				hl.yScale = 0.35F; hr.yScale = 0.35F;
+				fl.xRot = 1.25F; fr.xRot = 1.25F;
+				hl.xRot = -1.25F; hr.xRot = -1.25F;
+				// Tail wraps tightly forward along left flank inside the kitten's own quadrant
+				t1.xRot = 0.06F;
+				t1.yRot = 2.28F + Mth.sin(state.ageInTicks * 0.09F) * 0.05F;
 			}
 			case CARRIED -> {
 				float kick = Mth.sin(state.ageInTicks * 1.7F);

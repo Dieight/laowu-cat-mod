@@ -124,6 +124,11 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	@Nullable
 	private UUID laowu$throwerUuid;
 	@Unique
+	@Nullable
+	private UUID laowu$preferredThrowTargetUuid;
+	@Unique
+	private boolean laowu$hasExplicitThrowTarget;
+	@Unique
 	private boolean laowu$singleThreadLocked;
 	@Unique
 	@Nullable
@@ -132,6 +137,8 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	private int laowu$grudgeTicks;
 	@Unique
 	private int laowu$carryNipTicker;
+	@Unique
+	private boolean laowu$gravityDisabledByCarry;
 
 	protected CatMixin(EntityType<? extends TamableAnimal> entityType, Level level) {
 		super(entityType, level);
@@ -230,6 +237,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		output.putBoolean("LaowuDeparting", departing);
 		output.putInt("LaowuDepartTicks", departing ? this.laowu$getActionTicks() : 0);
 		output.putInt("LaowuRestDesire", this.laowu$restDesireTicks);
+		output.putBoolean("LaowuGravityByCarry", this.laowu$gravityDisabledByCarry);
 		if (this.laowu$boundNestPos != null) {
 			output.putBoolean("LaowuHasNest", true);
 			output.putInt("LaowuNestX", this.laowu$boundNestPos.getX());
@@ -252,6 +260,18 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		boolean departing = input.getBooleanOr("LaowuDeparting", false);
 		int departTicks = input.getIntOr("LaowuDepartTicks", 0);
 		this.laowu$restDesireTicks = Math.max(0, input.getIntOr("LaowuRestDesire", 0));
+		this.laowu$gravityDisabledByCarry = input.getBooleanOr("LaowuGravityByCarry", false);
+		// Transient carry never persists across save/reload/chunk-unload: restore gravity ONLY if this mod disabled it!
+		if (this.laowu$gravityDisabledByCarry) {
+			this.setNoGravity(false);
+			this.laowu$gravityDisabledByCarry = false;
+			this.fallDistance = 0.0;
+			this.setDeltaMovement(Vec3.ZERO);
+			if (this.laowu$getActionState() == LaowuActionState.CARRIED) {
+				this.entityData.set(LAOWU_ACTION, LaowuActionState.IDLE.id());
+				this.entityData.set(LAOWU_ACTION_TICKS, 0);
+			}
+		}
 		if (input.getBooleanOr("LaowuHasNest", false)) {
 			this.laowu$boundNestPos = new BlockPos(
 				input.getIntOr("LaowuNestX", 0),
@@ -378,6 +398,10 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 				}
 			} else {
 				this.laowu$carryNipTicker = 0;
+				if (this.laowu$gravityDisabledByCarry) {
+					this.setNoGravity(false);
+					this.laowu$gravityDisabledByCarry = false;
+				}
 				if (this.laowu$getActionState() == LaowuActionState.CARRIED) {
 					this.entityData.set(LAOWU_ACTION, LaowuActionState.IDLE.id());
 					this.entityData.set(LAOWU_ACTION_TICKS, 0);
@@ -389,6 +413,11 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 				this.laowu$thrownDuelTicks--;
 				if (!this.laowu$isCarried() && laowu$tryMatchThrownOpponent(serverLevel, self)) {
 					this.laowu$thrownDuelTicks = 0;
+					this.laowu$hasExplicitThrowTarget = false;
+					this.laowu$preferredThrowTargetUuid = null;
+				} else if (this.laowu$thrownDuelTicks == 0) {
+					this.laowu$hasExplicitThrowTarget = false;
+					this.laowu$preferredThrowTargetUuid = null;
 				}
 			}
 
@@ -527,7 +556,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 	@Override
 	public boolean isPushable() {
-		if (this.laowu$isCarried()) {
+		if (this.laowu$isCarried() || this.laowu$isRestingInNest()) {
 			return false;
 		}
 		return super.isPushable();
@@ -535,55 +564,123 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 	@Unique
 	private boolean laowu$tryMatchThrownOpponent(ServerLevel serverLevel, Cat self) {
-		AABB search = this.getBoundingBox().inflate(5.5, 3.0, 5.5);
-		// Priority 1: Another adult Cat -> forced Cat Duel (基米斗) with snappy glare standoff & single-thread lock!
-		List<Cat> rivalCats = serverLevel.getEntitiesOfClass(Cat.class, search, other ->
-			other != self && other.isAlive() && !other.isBaby() && !other.isPassenger()
-				&& !((LaowuCatAccess) other).laowu$isDeparting()
-		);
-		if (!rivalCats.isEmpty() && !self.isBaby()) {
-			rivalCats.sort(Comparator.comparingDouble(self::distanceToSqr));
-			Cat rival = rivalCats.getFirst();
-			rival.setOrderedToSit(false);
-			rival.setInSittingPose(false);
-			this.laowu$singleThreadLocked = true;
-			this.laowu$grudgePlayerUuid = null;
-			this.laowu$grudgeTicks = 0;
-			this.setTarget(null);
-			this.setLastHurtByMob(null);
-			this.laowu$startCatDuel(rival, true, 36);
-			((LaowuCatAccess) rival).laowu$startCatDuel(self, true, 36);
-
-			if (this.laowu$throwerUuid != null && serverLevel.getPlayerByUUID(this.laowu$throwerUuid) instanceof ServerPlayer sp) {
-				LaowuAdvancements.grant(sp, "cat_duel");
-				Component selfNm = this.hasCustomName() ? this.getCustomName() : Component.translatable("laowu.default_cat_name");
-				Component oppNm = rival.hasCustomName() ? rival.getCustomName() : Component.translatable("laowu.default_cat_name");
-				sp.sendOverlayMessage(Component.translatable("laowu.carry.forced_duel", selfNm, oppNm).withStyle(ChatFormatting.GOLD));
-			}
+		if (self.isBaby()) {
+			this.laowu$hasExplicitThrowTarget = false;
+			this.laowu$preferredThrowTargetUuid = null;
 			return true;
 		}
 
-		// Priority 2: Any other living animal/mob (excluding thrower, players, baby cats, and creepers) -> forced single-threaded combat!
+		// Case 1: Player explicitly clicked a target entity when tossing -> strictly honor that chosen target!
+		// NEVER hijack a closer bystander decoy; abort cleanly if the explicit target is unavailable.
+		if (this.laowu$hasExplicitThrowTarget) {
+			Entity pref = this.laowu$preferredThrowTargetUuid != null ? serverLevel.getEntity(this.laowu$preferredThrowTargetUuid) : null;
+			if (pref instanceof Cat rival) {
+				LaowuCatAccess rivalAcc = (LaowuCatAccess) rival;
+				boolean eligible = rival != self && rival.isAlive() && !rival.isBaby()
+					&& !rival.isPassenger() && !rivalAcc.laowu$isCarried()
+					&& !rivalAcc.laowu$isDeparting() && !rivalAcc.laowu$isInDuel();
+				if (!eligible || self.distanceToSqr(rival) > 196.0) {
+					laowu$notifyUnavailableThrowTarget(serverLevel, self);
+					return true;
+				}
+				// Engage exclusively once near the clicked target (<= 8.5 blocks) or landed
+				if (self.distanceToSqr(rival) <= 72.25 || self.onGround() || this.laowu$thrownDuelTicks <= 65) {
+					laowu$lockForcedCatDuel(serverLevel, self, rival);
+					return true;
+				}
+				return false;
+			}
+			if (pref instanceof Mob target && !(pref instanceof Cat)) {
+				boolean eligible = target != self && target.isAlive() && !(target instanceof Creeper)
+					&& !target.isSpectator() && !target.getUUID().equals(this.laowu$throwerUuid);
+				if (!eligible || self.distanceToSqr(target) > 196.0) {
+					laowu$notifyUnavailableThrowTarget(serverLevel, self);
+					return true;
+				}
+				if (self.distanceToSqr(target) <= 72.25 || self.onGround() || this.laowu$thrownDuelTicks <= 65) {
+					laowu$lockForcedMobCombat(serverLevel, self, target);
+					return true;
+				}
+				return false;
+			}
+			// Explicit target is dead/despawned/player/non-combat -> abort cleanly without hijacking bystanders
+			laowu$notifyUnavailableThrowTarget(serverLevel, self);
+			return true;
+		}
+
+		// Case 2: Pure open-air / ground throw -> wait briefly for forward flight / landing so it matches near landing spot!
+		if (!self.onGround() && this.laowu$thrownDuelTicks > 68) {
+			return false;
+		}
+
+		AABB search = this.getBoundingBox().inflate(4.5, 3.0, 4.5);
+		// Priority 1: Nearest FREE adult Cat (never steal a cat already in an active duel!)
+		List<Cat> rivalCats = serverLevel.getEntitiesOfClass(Cat.class, search, other ->
+			other != self && other.isAlive() && !other.isBaby() && !other.isPassenger()
+				&& !((LaowuCatAccess) other).laowu$isCarried()
+				&& !((LaowuCatAccess) other).laowu$isDeparting()
+				&& !((LaowuCatAccess) other).laowu$isInDuel()
+		);
+		if (!rivalCats.isEmpty()) {
+			rivalCats.sort(Comparator.comparingDouble(self::distanceToSqr));
+			laowu$lockForcedCatDuel(serverLevel, self, rivalCats.getFirst());
+			return true;
+		}
+
+		// Priority 2: Nearest non-creeper living Mob (excluding thrower & players)
 		List<Mob> rivalMobs = serverLevel.getEntitiesOfClass(Mob.class, search, mob ->
 			mob != self && mob.isAlive() && !(mob instanceof Cat) && !(mob instanceof Creeper)
 				&& !mob.isSpectator() && !mob.getUUID().equals(this.laowu$throwerUuid)
 		);
-		if (!rivalMobs.isEmpty() && !self.isBaby()) {
+		if (!rivalMobs.isEmpty()) {
 			rivalMobs.sort(Comparator.comparingDouble(self::distanceToSqr));
-			Mob target = rivalMobs.getFirst();
-			this.laowu$singleThreadLocked = true;
-			this.laowu$grudgePlayerUuid = null;
-			this.laowu$grudgeTicks = 0;
-			this.setLastHurtByMob(null);
-			this.setTarget(target);
-			this.laowu$performHiss(target, false);
-			if (this.laowu$throwerUuid != null && serverLevel.getPlayerByUUID(this.laowu$throwerUuid) instanceof ServerPlayer sp) {
-				Component selfNm = this.hasCustomName() ? this.getCustomName() : Component.translatable("laowu.default_cat_name");
-				sp.sendOverlayMessage(Component.translatable("laowu.carry.forced_duel", selfNm, target.getDisplayName()).withStyle(ChatFormatting.GOLD));
-			}
+			laowu$lockForcedMobCombat(serverLevel, self, rivalMobs.getFirst());
 			return true;
 		}
 		return false;
+	}
+
+	@Unique
+	private void laowu$lockForcedCatDuel(ServerLevel serverLevel, Cat self, Cat rival) {
+		rival.setOrderedToSit(false);
+		rival.setInSittingPose(false);
+		this.laowu$singleThreadLocked = true;
+		this.laowu$grudgePlayerUuid = null;
+		this.laowu$grudgeTicks = 0;
+		this.setTarget(null);
+		this.setLastHurtByMob(null);
+		this.laowu$startCatDuel(rival, true, 36);
+		((LaowuCatAccess) rival).laowu$startCatDuel(self, true, 36);
+		((LaowuCatAccess) rival).laowu$setSingleThreadLocked(true);
+
+		if (this.laowu$throwerUuid != null && serverLevel.getPlayerByUUID(this.laowu$throwerUuid) instanceof ServerPlayer sp) {
+			LaowuAdvancements.grant(sp, "cat_duel");
+			Component selfNm = this.hasCustomName() ? this.getCustomName() : Component.translatable("laowu.default_cat_name");
+			Component oppNm = rival.hasCustomName() ? rival.getCustomName() : Component.translatable("laowu.default_cat_name");
+			sp.sendOverlayMessage(Component.translatable("laowu.carry.forced_duel", selfNm, oppNm).withStyle(ChatFormatting.GOLD));
+		}
+	}
+
+	@Unique
+	private void laowu$lockForcedMobCombat(ServerLevel serverLevel, Cat self, Mob target) {
+		this.laowu$singleThreadLocked = true;
+		this.laowu$grudgePlayerUuid = null;
+		this.laowu$grudgeTicks = 0;
+		this.setLastHurtByMob(null);
+		this.setTarget(target);
+		this.laowu$performHiss(target, false);
+		if (this.laowu$throwerUuid != null && serverLevel.getPlayerByUUID(this.laowu$throwerUuid) instanceof ServerPlayer sp) {
+			Component selfNm = this.hasCustomName() ? this.getCustomName() : Component.translatable("laowu.default_cat_name");
+			sp.sendOverlayMessage(Component.translatable("laowu.carry.forced_duel", selfNm, target.getDisplayName()).withStyle(ChatFormatting.GOLD));
+		}
+	}
+
+	@Unique
+	private void laowu$notifyUnavailableThrowTarget(ServerLevel serverLevel, Cat self) {
+		if (this.laowu$throwerUuid != null && serverLevel.getPlayerByUUID(this.laowu$throwerUuid) instanceof ServerPlayer sp) {
+			Component selfNm = this.hasCustomName() ? this.getCustomName() : Component.translatable("laowu.default_cat_name");
+			sp.sendOverlayMessage(Component.translatable("laowu.carry.target_unavailable", selfNm).withStyle(ChatFormatting.YELLOW));
+		}
 	}
 
 	@Inject(method = "mobInteract", at = @At("HEAD"), cancellable = true)
@@ -734,6 +831,9 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 	@Override
 	public void laowu$beginExpeditionDeparture(BlockPos nestPos) {
+		if (this.isBaby() || this.laowu$isCarried()) {
+			return;
+		}
 		this.laowu$endCatDuel(false);
 		this.laowu$setRestingInNest(false);
 		this.laowu$setBoundNestPos(nestPos);
@@ -839,7 +939,12 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 	@Override
 	public void laowu$startCatDuel(Cat opponent, boolean provokedByWhisper, int standoffTicks) {
-		if (opponent == (Object) this || this.laowu$isDeparting() || this.isBaby()) {
+		if (opponent == (Object) this || this.laowu$isDeparting() || this.isBaby() || this.laowu$isCarried()) {
+			return;
+		}
+		// Never allow a third cat to steal a participant already locked in a single-threaded duel!
+		if (this.laowu$singleThreadLocked && this.laowu$isInDuel()
+			&& this.laowu$duelOpponentUuid != null && !this.laowu$duelOpponentUuid.equals(opponent.getUUID())) {
 			return;
 		}
 		this.setTarget(null);
@@ -994,7 +1099,14 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 	@Override
 	public void laowu$launchForcedDuelThrow(Player thrower) {
+		laowu$launchForcedDuelThrow(thrower, null, false);
+	}
+
+	@Override
+	public void laowu$launchForcedDuelThrow(Player thrower, @Nullable UUID preferredTargetUuid, boolean explicitTarget) {
 		this.laowu$throwerUuid = thrower.getUUID();
+		this.laowu$preferredThrowTargetUuid = preferredTargetUuid;
+		this.laowu$hasExplicitThrowTarget = explicitTarget;
 		this.laowu$thrownDuelTicks = 75;
 		this.laowu$startAction(LaowuActionState.POUNCE, 18);
 	}
@@ -1018,12 +1130,23 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	@Override
 	public void laowu$setCarrierId(int entityId) {
 		this.entityData.set(LAOWU_CARRIER_ID, entityId);
-		this.setNoGravity(entityId >= 0);
-		this.fallDistance = 0.0;
-		if (entityId < 0 && this.laowu$getActionState() == LaowuActionState.CARRIED) {
-			this.entityData.set(LAOWU_ACTION, LaowuActionState.IDLE.id());
-			this.entityData.set(LAOWU_ACTION_TICKS, 0);
+		if (entityId >= 0) {
+			// Record whether THIS mod disabled gravity so we never clobber a legitimate vanilla NoGravity cat!
+			if (!this.laowu$gravityDisabledByCarry && !this.isNoGravity()) {
+				this.setNoGravity(true);
+				this.laowu$gravityDisabledByCarry = true;
+			}
+		} else {
+			if (this.laowu$gravityDisabledByCarry) {
+				this.setNoGravity(false);
+				this.laowu$gravityDisabledByCarry = false;
+			}
+			if (this.laowu$getActionState() == LaowuActionState.CARRIED) {
+				this.entityData.set(LAOWU_ACTION, LaowuActionState.IDLE.id());
+				this.entityData.set(LAOWU_ACTION_TICKS, 0);
+			}
 		}
+		this.fallDistance = 0.0;
 	}
 
 	@Override

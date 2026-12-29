@@ -120,5 +120,6 @@
   "advancement.laowu.cat_duel.title": "Let the Cat Duel Begin!",
   "advancement.laowu.cat_duel.description": "Witness a Cat Duel with 4 fast-jump entries, mid-fight gum-chewing taunts, and safe non-lethal retreat back to the nest.",
   "advancement.laowu.dog_food_rage.title": "Is This Cat Food?!",
-  "advancement.laowu.dog_food_rage.description": "Feed pufferfish, Farmer's Delight dog food, or rotten tomato to spike a cat's hidden Laowu value into instant airplane-ear fury!"
+  "advancement.laowu.dog_food_rage.description": "Feed pufferfish, Farmer's Delight dog food, or rotten tomato to spike a cat's hidden Laowu value into instant airplane-ear fury!",
+  "laowu.carry.target_unavailable": "%s couldn't engage the chosen target right now."
 }

@@ -54,9 +54,11 @@ public final class ElderWhisperItem extends Item {
 			5, 0.40, 0.20, 0.40, 0.02);
 
 		AABB area = player.getBoundingBox().inflate(EFFECT_RADIUS, 6.0, EFFECT_RADIUS);
-		List<Cat> allCats = serverLevel.getEntitiesOfClass(Cat.class, area, cat ->
-			cat.isAlive() && !cat.isPassenger() && !((LaowuCatAccess) cat).laowu$isDeparting()
-		);
+		List<Cat> allCats = serverLevel.getEntitiesOfClass(Cat.class, area, cat -> {
+			LaowuCatAccess acc = (LaowuCatAccess) cat;
+			return cat.isAlive() && !cat.isPassenger() && !acc.laowu$isCarried()
+				&& !acc.laowu$isDeparting() && !acc.laowu$isSingleThreadLocked();
+		});
 		allCats.sort(Comparator.comparingDouble(player::distanceToSqr));
 
 		List<Cat> adults = new ArrayList<>();

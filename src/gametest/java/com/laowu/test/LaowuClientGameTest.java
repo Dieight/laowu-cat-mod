@@ -23,6 +23,7 @@ import com.laowu.nest.CatNestBlock;
 import com.laowu.nest.CatNestBlockEntity;
 import com.laowu.nest.CatNestMenu;
 import com.laowu.nest.CatNestState;
+import com.laowu.network.LaowuNetworking;
 import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -30,10 +31,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.screenshot.TestScreenshotOptions;
+import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.CameraType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -52,6 +56,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.feline.Cat;
+import net.minecraft.world.entity.animal.sheep.Sheep;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.entity.player.Player;
@@ -69,6 +74,7 @@ import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -83,6 +89,11 @@ import net.minecraft.world.phys.Vec3;
 public final class LaowuClientGameTest implements FabricClientGameTest {
 	@Override
 	public void runTest(ClientGameTestContext context) {
+		final TestWorldSave[] savedWorldRef = new TestWorldSave[1];
+		final UUID[] b2CarriedCatUuidRef = new UUID[1];
+		final UUID[] b2VanillaNoGravCatUuidRef = new UUID[1];
+		final BlockPos[] b2FloorRef = new BlockPos[1];
+
 		try (TestSingleplayerContext singleplayer = context.worldBuilder().create()) {
 			singleplayer.getServer().runCommand("time set 6000");
 			singleplayer.getServer().runCommand("weather clear");
@@ -327,6 +338,58 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			runDiaryFullNestAndOverflowRegression(singleplayer, context, origin.offset(-3, 2, 5));
 			runNonHardcodedFoodBreadReloadRegression(singleplayer, origin.offset(3, 0, 5));
 			runFrostDatapackAndOptionalModRegression(singleplayer, context);
+
+			// ==================== v1.2.0 AUDIT BLOCKER REGRESSIONS (B3, B4 + B2 Real Save/Reopen Setup) ====================
+			runV120AuditBlockersB3B4AndPrepareB2Save(
+				singleplayer, context, origin.offset(-48, 0, 36),
+				b2CarriedCatUuidRef, b2VanillaNoGravCatUuidRef, b2FloorRef
+			);
+			savedWorldRef[0] = singleplayer.getWorldSave();
+		}
+
+		// ==================== B2 REAL WORLD CLOSE & REOPEN: Carried Cat Gravity Safe Recovery ====================
+		try (TestSingleplayerContext reopened = savedWorldRef[0].open()) {
+			context.waitTicks(50);
+			reopened.getServer().runOnServer(server -> {
+				ServerLevel level = server.overworld();
+				UUID carriedId = b2CarriedCatUuidRef[0];
+				UUID vanillaNoGravId = b2VanillaNoGravCatUuidRef[0];
+				int carriedCount = 0;
+				Cat foundCarried = null;
+				int vanillaNoGravCount = 0;
+				Cat foundVanillaNoGrav = null;
+				for (Entity e : level.getAllEntities()) {
+					if (e instanceof Cat c) {
+						if (carriedId.equals(c.getUUID())) {
+							carriedCount++;
+							foundCarried = c;
+						}
+						if (vanillaNoGravId.equals(c.getUUID())) {
+							vanillaNoGravCount++;
+							foundVanillaNoGrav = c;
+						}
+					}
+				}
+				if (carriedCount != 1 || foundCarried == null || !foundCarried.isAlive()) {
+					throw new AssertionError("B2: Expected exactly 1 alive normal cat after save/reopen, count=" + carriedCount);
+				}
+				if (((LaowuCatAccess) foundCarried).laowu$isCarried()) {
+					throw new AssertionError("B2: Cat must not remain carried after save/reopen!");
+				}
+				if (foundCarried.isNoGravity()) {
+					throw new AssertionError("B2: Carried cat stayed permanently NoGravity=true after save/reopen!");
+				}
+				double floorY = b2FloorRef[0].getY();
+				if (!foundCarried.onGround() || Math.abs(foundCarried.getY() - floorY) > 0.25) {
+					throw new AssertionError("B2: Carried cat failed to land safely on floor after reopen! y="
+						+ foundCarried.getY() + ", expectedFloorY=" + floorY + ", onGround=" + foundCarried.onGround());
+				}
+				if (vanillaNoGravCount != 1 || foundVanillaNoGrav == null || !foundVanillaNoGrav.isAlive()
+					|| !foundVanillaNoGrav.isNoGravity()) {
+					throw new AssertionError("B2: Legitimate vanilla NoGravity cat lost its NoGravity flag! count="
+						+ vanillaNoGravCount + ", noGravity=" + (foundVanillaNoGrav != null && foundVanillaNoGrav.isNoGravity()));
+				}
+			});
 		}
 	}
 
@@ -1159,23 +1222,26 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			wild.discard();
 		});
 
-		// -------------------- V2: Baby Kitten Hiss (4-Frame Motion) + 3-Kitten Shared Cat Nest --------------------
-		final Cat[] kittens = new Cat[3];
+		// -------------------- V2 / B1: Baby Kitten Hiss (4-Frame) + 4-Kitten Shared Nest Zero-Overlap + 5th Reject + Rebind + Grow-Up --------------------
+		final Cat[] kittens = new Cat[5];
+		BlockPos sharedKittenNestB = stage.offset(2, 0, 2);
 		singleplayer.getServer().runOnServer(server -> {
 			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
 			ServerLevel level = (ServerLevel) player.level();
 			level.setBlock(sharedKittenNest, LaowuBlocksAndItems.CAT_NEST.defaultBlockState()
 				.setValue(CatNestBlock.FACING, Direction.NORTH), 3);
+			level.setBlock(sharedKittenNestB, LaowuBlocksAndItems.CAT_NEST.defaultBlockState()
+				.setValue(CatNestBlock.FACING, Direction.NORTH), 3);
 
-			String[] variants = {"minecraft:red", "minecraft:calico", "minecraft:british_shorthair"};
-			String[] names = {"小橘老吴", "三花奶团", "蓝猫奶团"};
-			for (int i = 0; i < 3; i++) {
+			String[] variants = {"minecraft:red", "minecraft:calico", "minecraft:british_shorthair", "minecraft:black", "minecraft:siamese"};
+			String[] names = {"小橘老吴", "三花奶团", "蓝猫奶团", "小黑奶团", "暹罗五号"};
+			for (int i = 0; i < 5; i++) {
 				Cat k = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
 				if (k == null) throw new AssertionError("V2: Failed to create kitten " + i);
 				k.setAge(-24000);
 				k.tame(player);
 				k.setCustomName(Component.literal(names[i]));
-				k.setPos(stage.getX() + 0.5 + (i - 1) * 1.4, stage.getY(), stage.getZ() + 1.5);
+				k.setPos(stage.getX() + 0.5 + (i - 2) * 1.1, stage.getY(), stage.getZ() + 1.5);
 				((LaowuCatAccess) k).laowu$setLaowuValue(i == 0 ? 88 : 55);
 				level.addFreshEntity(k);
 				server.getCommands().performPrefixedCommand(
@@ -1189,10 +1255,10 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			kittens[0].setYRot(145.0F);
 			kittens[0].setYHeadRot(145.0F);
 			kittens[0].setYBodyRot(145.0F);
-			kittens[1].setPos(stage.getX() - 4.0, stage.getY(), stage.getZ() + 5.0);
-			kittens[2].setPos(stage.getX() + 4.5, stage.getY(), stage.getZ() + 5.0);
-			kittens[1].setOrderedToSit(true);
-			kittens[2].setOrderedToSit(true);
+			for (int i = 1; i < 5; i++) {
+				kittens[i].setPos(stage.getX() - 4.0 + i * 2.0, stage.getY(), stage.getZ() + 5.2);
+				kittens[i].setOrderedToSit(true);
+			}
 
 			player.teleportTo(stage.getX() + 0.5, stage.getY() - 0.1, stage.getZ() - 0.25);
 			player.setYRot(0.0F);
@@ -1212,47 +1278,126 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			context.takeScreenshot(TestScreenshotOptions.of("motion_baby_hiss_" + f).withSize(960, 540));
 		}
 
-		// Grab ALL 3 baby kittens & place ALL 3 into ONE shared Cat Nest -> injure all 3 -> verify ALL 3 curl up & heal!
+		// Real Sneak+Click grab & real Right-Click Nest placement for 4 distinct-coat kittens into ONE shared nest,
+		// PLUS verify 5th kitten capacity refusal (remains safely held) -> place 5th into nestB!
+		for (int idx = 0; idx < 4; idx++) {
+			final int ki = idx;
+			singleplayer.getServer().runOnServer(server -> {
+				ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+				Cat k = kittens[ki];
+				k.setOrderedToSit(false);
+				k.setPos(sharedKittenNest.getX() + 0.5, sharedKittenNest.getY(), sharedKittenNest.getZ() - 0.8);
+				player.teleportTo(sharedKittenNest.getX() + 0.5, sharedKittenNest.getY(), sharedKittenNest.getZ() - 1.5);
+				player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+				player.setShiftKeyDown(true);
+				k.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+				player.setShiftKeyDown(false);
+				if (LaowuCarryHandler.getCarriedCat(player) != k) {
+					throw new AssertionError("B1: Failed sneak+interact grab for kitten " + ki);
+				}
+			});
+			context.waitTicks(2);
+			context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+				new BlockHitResult(Vec3.atCenterOf(sharedKittenNest), Direction.UP, sharedKittenNest, false)));
+			context.waitTicks(2);
+		}
+
+		// Grab 5th kitten -> real right-click FULL nestA -> MUST refuse (bound count stays 4, kitten 5 stays carried!)
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			Cat k5 = kittens[4];
+			k5.setOrderedToSit(false);
+			k5.setPos(sharedKittenNest.getX() + 0.5, sharedKittenNest.getY(), sharedKittenNest.getZ() - 0.8);
+			player.setShiftKeyDown(true);
+			k5.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+			player.setShiftKeyDown(false);
+		});
+		context.waitTicks(2);
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(sharedKittenNest), Direction.UP, sharedKittenNest, false)));
+		context.waitTicks(2);
+
 		singleplayer.getServer().runOnServer(server -> {
 			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
 			ServerLevel level = (ServerLevel) player.level();
-			CatNestBlockEntity nest = (CatNestBlockEntity) level.getBlockEntity(sharedKittenNest);
-			if (nest == null) throw new AssertionError("V2: Missing sharedKittenNest");
-			for (Cat k : kittens) {
-				k.setOrderedToSit(false);
-				if (!LaowuCarryHandler.tryGrabCat(player, k)) {
-					throw new AssertionError("V2: Failed to grab baby kitten " + k.getName().getString());
-				}
-				if (!LaowuCarryHandler.placeCarriedCatInNest(player, nest)) {
-					throw new AssertionError("V2: Failed to place baby kitten into shared Cat Nest!");
-				}
+			CatNestBlockEntity nestA = (CatNestBlockEntity) level.getBlockEntity(sharedKittenNest);
+			CatNestBlockEntity nestB = (CatNestBlockEntity) level.getBlockEntity(sharedKittenNestB);
+			if (nestA.getBoundKittenUuids().size() != 4) {
+				throw new AssertionError("B1: Expected exactly 4 kittens in nestA after 5th refused, got " + nestA.getBoundKittenUuids().size());
 			}
-			if (nest.getBoundKittenUuids().size() != 3) {
-				throw new AssertionError("V2: Expected 3 kittens bound to ONE shared nest, got " + nest.getBoundKittenUuids().size());
+			if (LaowuCarryHandler.getCarriedCat(player) != kittens[4]) {
+				throw new AssertionError("B1: Refused 5th kitten should remain safely carried in arms!");
 			}
-			for (Cat k : kittens) {
-				k.setHealth(5.0F);
-				((LaowuCatAccess) k).laowu$setRestDesireTicks(400);
+			if (!LaowuCarryHandler.placeCarriedCatInNest(player, nestB) || nestB.getBoundKittenUuids().size() != 1) {
+				throw new AssertionError("B1: Failed placing 5th kitten into nestB");
 			}
-			// Elevated close-up 3/4 view of the single Cat Nest with 3 curled-up baby kittens
-			player.teleportTo(sharedKittenNest.getX() + 0.5, sharedKittenNest.getY() + 0.5, sharedKittenNest.getZ() - 1.35);
+			for (int i = 0; i < 4; i++) {
+				kittens[i].setHealth(5.0F);
+				((LaowuCatAccess) kittens[i]).laowu$setRestDesireTicks(420);
+			}
+			// Elevated close-up view of the single Cat Nest holding ALL 4 separated distinct-coat baby kittens!
+			player.teleportTo(sharedKittenNest.getX() + 0.5, sharedKittenNest.getY() + 0.75, sharedKittenNest.getZ() - 1.15);
 			player.setYRot(0.0F);
-			player.setXRot(40.0F);
+			player.setXRot(48.0F);
 		});
-		context.waitTicks(55);
+		context.waitTicks(75);
 		for (int f = 0; f < 4; f++) {
 			context.takeScreenshot(TestScreenshotOptions.of("motion_kittens_nest_" + f).withSize(960, 540));
 			if (f < 3) context.waitTicks(6);
 		}
+		// Hard coordinate + AABB non-overlap + healing assertions across ALL 6 pairs of the 4 kittens!
 		singleplayer.getServer().runOnServer(server -> {
-			for (Cat k : kittens) {
+			ServerLevel level = server.overworld();
+			for (int i = 0; i < 4; i++) {
+				Cat k = kittens[i];
 				if (!((LaowuCatAccess) k).laowu$isRestingInNest() || k.getHealth() <= 5.0F) {
-					throw new AssertionError("V2: Expected all 3 shared-nest kittens to rest & heal! kitten="
+					throw new AssertionError("B1: Expected all 4 kittens to rest & heal! kitten="
 						+ k.getName().getString() + ", resting=" + ((LaowuCatAccess) k).laowu$isRestingInNest()
 						+ ", hp=" + k.getHealth());
 				}
-				k.discard();
 			}
+			for (int i = 0; i < 4; i++) {
+				for (int j = i + 1; j < 4; j++) {
+					double dist = kittens[i].position().distanceTo(kittens[j].position());
+					boolean intersects = kittens[i].getBoundingBox().intersects(kittens[j].getBoundingBox());
+					if (dist < 0.38 || intersects) {
+						throw new AssertionError("B1: Kittens " + i + " & " + j + " overlapped in nest! dist="
+							+ dist + ", intersects=" + intersects
+							+ ", pI=" + kittens[i].position() + ", pJ=" + kittens[j].position());
+					}
+				}
+			}
+
+			CatNestBlockEntity nestA = (CatNestBlockEntity) level.getBlockEntity(sharedKittenNest);
+			CatNestBlockEntity nestB = (CatNestBlockEntity) level.getBlockEntity(sharedKittenNestB);
+			if (!nestB.bindCat(kittens[3]) || nestA.getBoundKittenUuids().size() != 3 || nestB.getBoundKittenUuids().size() != 2) {
+				throw new AssertionError("B1: Rebind kitten[3] nestA->nestB failed! A=" + nestA.getBoundKittenUuids().size()
+					+ ", B=" + nestB.getBoundKittenUuids().size());
+			}
+			CompoundTag tagA = nestA.saveCustomOnly(level.registryAccess());
+			CompoundTag tagB = nestB.saveCustomOnly(level.registryAccess());
+			nestA.loadCustomOnly(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), tagA));
+			nestB.loadCustomOnly(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), tagB));
+			if (nestA.getBoundKittenUuids().size() != 3 || nestB.getBoundKittenUuids().size() != 2) {
+				throw new AssertionError("B1: Kitten binding persistence across nest reload failed!");
+			}
+			kittens[0].setAge(0);
+			kittens[1].setAge(0);
+		});
+		context.waitTicks(4);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			CatNestBlockEntity nestA = (CatNestBlockEntity) level.getBlockEntity(sharedKittenNest);
+			if (!kittens[0].getUUID().equals(nestA.getBoundCatUuid())
+				|| nestA.getBoundKittenUuids().contains(kittens[0].getUUID())
+				|| nestA.getBoundKittenUuids().contains(kittens[1].getUUID())
+				|| ((LaowuCatAccess) kittens[1]).laowu$getBoundNestPos() != null) {
+				throw new AssertionError("B1: Grow-up promotion / 1-to-1 adult release failed! adultOwner="
+					+ nestA.getBoundCatUuid() + ", kittens=" + nestA.getBoundKittenUuids().size()
+					+ ", k1Claim=" + ((LaowuCatAccess) kittens[1]).laowu$getBoundNestPos());
+			}
+			for (Cat k : kittens) k.discard();
+			level.setBlock(sharedKittenNestB, Blocks.AIR.defaultBlockState(), 3);
 		});
 
 		// -------------------- V3A: Adult NEST_REST 4-Frame Continuous Motion Audit --------------------
@@ -1489,6 +1634,284 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 		});
 		singleplayer.getServer().runCommand("difficulty normal");
 		context.waitTicks(4);
+	}
+
+	/**
+	 * v1.2.0 Round-2 Audit Blocker Regressions (real client / GUI / world-save paths):
+	 * B3) Explicit right-click target (ClickedTarget at 4.2m) with closer side decoy (UnselectedNear at 1.8m)
+	 *     MUST lock exclusively onto ClickedTarget; unavailable explicit target MUST NOT hijack bystanders;
+	 *     explicit non-cat Sheep click with closer cat decoy MUST lock Sheep!
+	 * B4) Baby-only nest AND carried-only adult nest MUST refuse expedition launch via BOTH real CatNestScreen GUI
+	 *     and Unified Dispatch Board (leaving food/keepsake/bindings untouched!).
+	 * B2) Leaves one normal carried cat in player's arms + one legitimate vanilla NoGravity cat before real server close/reopen!
+	 */
+	private static void runV120AuditBlockersB3B4AndPrepareB2Save(
+		TestSingleplayerContext singleplayer, ClientGameTestContext context, BlockPos base,
+		UUID[] b2CarriedCatUuidRef, UUID[] b2VanillaNoGravCatUuidRef, BlockPos[] b2FloorRef
+	) {
+		BlockPos b4Nest = base.offset(0, 0, 3);
+		BlockPos b4Board = base.offset(2, 1, 3);
+		final Cat[] b3Cats = new Cat[4];
+		final int[] clickedTargetIdRef = new int[1];
+		final int[] sheepTargetIdRef = new int[1];
+		final Sheep[] b3SheepRef = new Sheep[1];
+		final Cat[] b4BabyRef = new Cat[1];
+		final Cat[] b4AdultRef = new Cat[1];
+
+		singleplayer.getServer().runCommand("time set 6000");
+		singleplayer.getServer().runCommand("difficulty peaceful");
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			List<Cat> leftover = new java.util.ArrayList<>();
+			for (Entity e : level.getAllEntities()) {
+				if (e instanceof Cat c) leftover.add(c);
+			}
+			for (Cat c : leftover) c.discard();
+
+			for (int dx = -8; dx <= 8; dx++) {
+				for (int dz = -6; dz <= 10; dz++) {
+					level.setBlock(base.offset(dx, -1, dz), Blocks.SMOOTH_QUARTZ.defaultBlockState(), 3);
+					for (int dy = 0; dy <= 5; dy++) {
+						level.setBlock(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+					}
+				}
+			}
+			player.setGameMode(GameType.CREATIVE);
+			player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+			player.teleportTo(base.getX() + 0.5, base.getY(), base.getZ() + 0.5);
+			player.setYRot(0.0F);
+			player.setXRot(8.0F);
+
+			// ==================== B3A: Explicit ClickedTarget (4.2m) vs Closer Side Decoy (1.8m) ====================
+			Cat throwerCat = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			Cat clickedTarget = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			Cat unselectedNear = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			Cat thirdCat = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			throwerCat.setPos(base.getX() + 0.5, base.getY(), base.getZ() + 1.3);
+			clickedTarget.setPos(base.getX() + 0.5, base.getY(), base.getZ() + 4.7);
+			unselectedNear.setPos(base.getX() + 2.1, base.getY(), base.getZ() + 1.5);
+			thirdCat.setPos(base.getX() - 2.2, base.getY(), base.getZ() + 2.2);
+			for (Cat c : new Cat[]{throwerCat, clickedTarget, unselectedNear, thirdCat}) {
+				c.tame(player);
+				((LaowuCatAccess) c).laowu$setLaowuValue(86);
+				level.addFreshEntity(c);
+			}
+			clickedTarget.setOrderedToSit(true);
+			unselectedNear.setOrderedToSit(true);
+			thirdCat.setOrderedToSit(true);
+			b3Cats[0] = throwerCat;
+			b3Cats[1] = clickedTarget;
+			b3Cats[2] = unselectedNear;
+			b3Cats[3] = thirdCat;
+			clickedTargetIdRef[0] = clickedTarget.getId();
+
+			player.setShiftKeyDown(true);
+			throwerCat.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+			player.setShiftKeyDown(false);
+			if (LaowuCarryHandler.getCarriedCat(player) != throwerCat) {
+				throw new AssertionError("B3A: Failed to grab throwerCat");
+			}
+		});
+		context.waitTicks(3);
+
+		// Real CLIENT right-click explicitly on ClickedTarget!
+		context.runOnClient(mc -> {
+			Entity target = mc.level.getEntity(clickedTargetIdRef[0]);
+			if (target == null) throw new AssertionError("B3A: ClickedTarget missing on client");
+			mc.gameMode.interact(mc.player, target, new EntityHitResult(target), InteractionHand.MAIN_HAND);
+		});
+		context.waitTicks(12);
+
+		singleplayer.getServer().runOnServer(server -> {
+			Cat throwerCat = b3Cats[0];
+			Cat clickedTarget = b3Cats[1];
+			Cat unselectedNear = b3Cats[2];
+			LaowuCatAccess tAcc = (LaowuCatAccess) throwerCat;
+			LaowuCatAccess cAcc = (LaowuCatAccess) clickedTarget;
+			LaowuCatAccess uAcc = (LaowuCatAccess) unselectedNear;
+			if (!tAcc.laowu$isInDuel() || !tAcc.laowu$isSingleThreadLocked()
+				|| !clickedTarget.getUUID().equals(tAcc.laowu$getDuelOpponentUuid())
+				|| !cAcc.laowu$isInDuel() || !throwerCat.getUUID().equals(cAcc.laowu$getDuelOpponentUuid())) {
+				throw new AssertionError("B3A: Explicit ClickedTarget was NOT locked! opp=" + tAcc.laowu$getDuelOpponentUuid()
+					+ ", clicked=" + clickedTarget.getUUID() + ", decoy=" + unselectedNear.getUUID());
+			}
+			if (uAcc.laowu$isInDuel()) {
+				throw new AssertionError("B3A: Closer UnselectedNear decoy was wrongly locked into duel!");
+			}
+
+			// ==================== B3B: Explicit Click on BUSY/UNAVAILABLE Target (Already in Locked Duel) ====================
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			Cat thirdCat = b3Cats[3];
+			thirdCat.setOrderedToSit(false);
+			if (!LaowuCarryHandler.tryGrabCat(player, thirdCat)) {
+				throw new AssertionError("B3B: Failed grabbing thirdCat");
+			}
+		});
+		context.waitTicks(2);
+		context.runOnClient(mc -> {
+			Entity busyTarget = mc.level.getEntity(clickedTargetIdRef[0]);
+			mc.gameMode.interact(mc.player, busyTarget, new EntityHitResult(busyTarget), InteractionHand.MAIN_HAND);
+		});
+		context.waitTicks(10);
+		singleplayer.getServer().runOnServer(server -> {
+			if (((LaowuCatAccess) b3Cats[3]).laowu$isInDuel() || ((LaowuCatAccess) b3Cats[2]).laowu$isInDuel()) {
+				throw new AssertionError("B3B: Unavailable explicit target hijacked a bystander! third="
+					+ ((LaowuCatAccess) b3Cats[3]).laowu$isInDuel() + ", near=" + ((LaowuCatAccess) b3Cats[2]).laowu$isInDuel());
+			}
+			if (!b3Cats[1].getUUID().equals(((LaowuCatAccess) b3Cats[0]).laowu$getDuelOpponentUuid())) {
+				throw new AssertionError("B3B: Active locked duel was disrupted by third cat!");
+			}
+
+			// ==================== B3C: Explicit Non-Cat Mob (Sheep) Click With Closer Cat Decoy ====================
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			((LaowuCatAccess) b3Cats[0]).laowu$endCatDuel(false);
+			((LaowuCatAccess) b3Cats[1]).laowu$endCatDuel(false);
+			b3Cats[1].discard();
+
+			Sheep sheep = EntityTypes.SHEEP.create(level, EntitySpawnReason.COMMAND);
+			sheep.setPos(base.getX() + 0.5, base.getY(), base.getZ() + 4.4);
+			sheep.setNoAi(true);
+			level.addFreshEntity(sheep);
+			b3SheepRef[0] = sheep;
+			sheepTargetIdRef[0] = sheep.getId();
+
+			b3Cats[2].setPos(base.getX() + 1.8, base.getY(), base.getZ() + 1.2);
+			LaowuCarryHandler.tryGrabCat(player, b3Cats[0]);
+		});
+		context.waitTicks(2);
+		context.runOnClient(mc -> {
+			Entity sh = mc.level.getEntity(sheepTargetIdRef[0]);
+			mc.gameMode.interact(mc.player, sh, new EntityHitResult(sh), InteractionHand.MAIN_HAND);
+		});
+		context.waitTicks(10);
+		singleplayer.getServer().runOnServer(server -> {
+			if (b3Cats[0].getTarget() != b3SheepRef[0] || !((LaowuCatAccess) b3Cats[0]).laowu$isSingleThreadLocked()) {
+				throw new AssertionError("B3C: Explicit non-cat Mob click failed! target=" + b3Cats[0].getTarget()
+					+ ", duel=" + ((LaowuCatAccess) b3Cats[0]).laowu$isInDuel());
+			}
+			if (((LaowuCatAccess) b3Cats[2]).laowu$isInDuel()) {
+				throw new AssertionError("B3C: Closer cat decoy was wrongly engaged instead of clicked Sheep!");
+			}
+			b3SheepRef[0].discard();
+			for (Cat c : b3Cats) {
+				if (c != null && c.isAlive()) c.discard();
+			}
+		});
+
+		// ==================== B4: Baby-Only & Carried-Only Nest MUST Refuse Expedition (GUI + Dispatch Board) ====================
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			level.setBlock(b4Nest, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+			level.setBlock(b4Board, LaowuBlocksAndItems.DISPATCH_BOARD.defaultBlockState()
+				.setValue(DispatchBoardBlock.FACING, Direction.NORTH), 3);
+			CatNestBlockEntity nest = (CatNestBlockEntity) level.getBlockEntity(b4Nest);
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(b4Board);
+			board.bindNest(b4Nest);
+
+			Cat onlyBaby = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			onlyBaby.setAge(-24000);
+			onlyBaby.tame(player);
+			onlyBaby.setCustomName(Component.literal("仅幼猫测试"));
+			onlyBaby.setPos(b4Nest.getX() + 0.5, b4Nest.getY() + 0.25, b4Nest.getZ() + 0.5);
+			level.addFreshEntity(onlyBaby);
+			nest.bindCat(onlyBaby);
+			b4BabyRef[0] = onlyBaby;
+
+			nest.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.BREAD, 2));
+			nest.setItem(CatNestBlockEntity.SLOT_KEEPSAKE, new ItemStack(Items.PINK_TULIP, 1));
+			board.refreshAndSync(level);
+			player.teleportTo(b4Nest.getX() + 0.5, b4Nest.getY(), b4Nest.getZ() - 1.5);
+		});
+		context.waitTicks(3);
+
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(b4Nest), Direction.UP, b4Nest, false)));
+		context.waitForScreen(CatNestScreen.class);
+		context.waitTicks(2);
+		Boolean guiHasCandBaby = context.computeOnClient(mc -> ((CatNestMenu) mc.player.containerMenu).syncData().hasCandidateCat());
+		if (Boolean.TRUE.equals(guiHasCandBaby)) {
+			throw new AssertionError("B4: Baby-only nest falsely advertised hasCandidateCat=true in CatNestScreen!");
+		}
+		context.runOnClient(mc -> ClientPlayNetworking.send(
+			new LaowuNetworking.NestActionPayload(b4Nest, LaowuNetworking.ACTION_DISPATCH, ExpeditionTerrain.LOWLAND.id())));
+		context.waitTicks(6);
+		context.runOnClient(mc -> mc.player.closeContainer());
+		context.waitTicks(2);
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			CatNestBlockEntity nest = (CatNestBlockEntity) level.getBlockEntity(b4Nest);
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(b4Board);
+
+			if (nest.isAwaitingDeparture() || nest.isExpeditionActive()
+				|| nest.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 2
+				|| !nest.getItem(CatNestBlockEntity.SLOT_KEEPSAKE).is(Items.PINK_TULIP)
+				|| nest.getBoundKittenUuids().size() != 1 || !b4BabyRef[0].isAlive()) {
+				throw new AssertionError("B4: Baby-only nest illegally dispatched or altered items/bindings!");
+			}
+			if (board.remoteDispatch(player, b4Nest, ExpeditionTerrain.LOWLAND.id())
+				|| nest.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 2) {
+				throw new AssertionError("B4: Dispatch Board illegally dispatched baby-only nest!");
+			}
+
+			Cat adult = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			adult.tame(player);
+			adult.setPos(b4Nest.getX() + 0.5, b4Nest.getY(), b4Nest.getZ() + 1.1);
+			level.addFreshEntity(adult);
+			b4AdultRef[0] = adult;
+			LaowuCarryHandler.tryGrabCat(player, adult);
+			if (nest.tryStartExpedition(player, ExpeditionTerrain.LOWLAND)
+				|| board.remoteDispatch(player, b4Nest, ExpeditionTerrain.LOWLAND.id())
+				|| nest.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 2) {
+				throw new AssertionError("B4: Carried-only adult cat was illegally dispatched!");
+			}
+			LaowuCarryHandler.putDownGently(player, b4Nest.below());
+			if (!nest.tryStartExpedition(player, ExpeditionTerrain.LOWLAND) || !nest.isAwaitingDeparture()) {
+				throw new AssertionError("B4: Valid grounded adult cat failed to dispatch!");
+			}
+			nest.recallEarly(player);
+			b4BabyRef[0].discard();
+			b4AdultRef[0].discard();
+			level.setBlock(b4Nest, Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(b4Board, Blocks.AIR.defaultBlockState(), 3);
+
+			// ==================== B2 SAVE SETUP: Hold Normal Cat + Preserve Vanilla NoGravity Cat Across Real Save/Reopen ====================
+			Cat normalCarried = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			normalCarried.tame(player);
+			normalCarried.setCustomName(Component.literal("重开落地验证猫"));
+			normalCarried.setPos(base.getX() + 0.5, base.getY(), base.getZ() + 1.0);
+			level.addFreshEntity(normalCarried);
+
+			Cat vanillaNoGrav = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			vanillaNoGrav.tame(player);
+			vanillaNoGrav.setCustomName(Component.literal("原版无重力猫"));
+			vanillaNoGrav.setNoGravity(true);
+			vanillaNoGrav.setPos(base.getX() + 3.0, base.getY() + 1.5, base.getZ() + 2.0);
+			level.addFreshEntity(vanillaNoGrav);
+
+			if (!LaowuCarryHandler.tryGrabCat(player, vanillaNoGrav)) {
+				throw new AssertionError("B2: Failed grabbing vanillaNoGrav");
+			}
+			LaowuCarryHandler.putDownGently(player, base.offset(3, 0, 2));
+			vanillaNoGrav.setPos(base.getX() + 3.0, base.getY() + 1.5, base.getZ() + 2.0);
+			if (!vanillaNoGrav.isNoGravity()) {
+				throw new AssertionError("B2: Grab/release clobbered legitimate vanilla NoGravity=true!");
+			}
+
+			player.teleportTo(base.getX() + 0.5, base.getY(), base.getZ() + 0.5);
+			if (!LaowuCarryHandler.tryGrabCat(player, normalCarried) || !normalCarried.isNoGravity()) {
+				throw new AssertionError("B2: Expected normalCarried to be carried with temporary NoGravity=true");
+			}
+			b2CarriedCatUuidRef[0] = normalCarried.getUUID();
+			b2VanillaNoGravCatUuidRef[0] = vanillaNoGrav.getUUID();
+			b2FloorRef[0] = base;
+		});
+		context.waitTicks(3);
 	}
 
 	/**

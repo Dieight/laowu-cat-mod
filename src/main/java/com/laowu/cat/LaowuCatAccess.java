@@ -104,6 +104,8 @@ public interface LaowuCatAccess {
 
 	void laowu$launchForcedDuelThrow(Player thrower);
 
+	void laowu$launchForcedDuelThrow(Player thrower, @Nullable UUID preferredTargetUuid, boolean explicitTarget);
+
 	@Nullable
 	UUID laowu$getGrudgePlayerUuid();
 

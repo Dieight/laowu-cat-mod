@@ -151,24 +151,37 @@ public final class LaowuCarryHandler {
 		return true;
 	}
 
-	/** Gently places the carried cat/kitten onto {@code nest} and binds it (supports multi-kitten sharing!). */
+	/** Gently places the carried cat/kitten onto {@code nest} and binds it (supports 4 separated kitten quadrants!). */
 	public static boolean placeCarriedCatInNest(ServerPlayer player, CatNestBlockEntity nest) {
 		Cat carried = getCarriedCat(player);
 		if (carried == null) {
 			return false;
 		}
+		if (!nest.canBindCat(carried)) {
+			player.sendOverlayMessage(Component.translatable("laowu.carry.nest_busy").withStyle(ChatFormatting.YELLOW));
+			return false;
+		}
 		LaowuCatAccess access = (LaowuCatAccess) carried;
-		access.laowu$setCarrierId(-1);
-		BlockPos pos = nest.getBlockPos();
-		carried.setPos(pos.getX() + 0.5, pos.getY() + 0.25, pos.getZ() + 0.5);
-		carried.setDeltaMovement(Vec3.ZERO);
-		carried.needsSync = true;
-		access.laowu$startAction(LaowuActionState.IDLE, 1);
-
 		Component catName = carried.hasCustomName() ? carried.getCustomName() : Component.translatable("laowu.default_cat_name");
 		ServerLevel serverLevel = (ServerLevel) player.level();
 
 		if (nest.bindCat(carried)) {
+			access.laowu$setCarrierId(-1);
+			BlockPos pos = nest.getBlockPos();
+			if (carried.isBaby()) {
+				int slot = Math.max(0, nest.getKittenNestSlotIndex(carried.getUUID()));
+				double[] off = CatNestBlockEntity.getKittenSlotOffset(slot);
+				float yaw = CatNestBlockEntity.getKittenSlotYaw(slot);
+				carried.setPos(pos.getX() + off[0], pos.getY() + 0.21, pos.getZ() + off[1]);
+				carried.setYRot(yaw);
+				carried.setYBodyRot(yaw);
+				carried.setYHeadRot(yaw);
+			} else {
+				carried.setPos(pos.getX() + 0.5, pos.getY() + 0.25, pos.getZ() + 0.5);
+			}
+			carried.setDeltaMovement(Vec3.ZERO);
+			carried.needsSync = true;
+			access.laowu$startAction(LaowuActionState.IDLE, 1);
 			access.laowu$setRestDesireTicks(480);
 			access.laowu$setGrudgePlayer(null, 0);
 			serverLevel.playSound(null, pos, LaowuSounds.CAT_CUTE, SoundSource.NEUTRAL,
@@ -219,9 +232,17 @@ public final class LaowuCarryHandler {
 		access.laowu$setCarrierId(-1);
 
 		Vec3 look;
-		if (aimedTarget != null && aimedTarget.isAlive() && aimedTarget != player && aimedTarget != carried) {
-			Vec3 diff = aimedTarget.position().add(0.0, aimedTarget.getBbHeight() * 0.4, 0.0).subtract(player.getEyePosition());
-			look = diff.lengthSqr() > 0.01 ? diff.normalize() : player.getLookAngle();
+		boolean hasExplicitTarget = false;
+		java.util.UUID preferredTargetUuid = null;
+		if (aimedTarget != null && aimedTarget != player && aimedTarget != carried) {
+			hasExplicitTarget = true;
+			if (aimedTarget instanceof LivingEntity lv && lv.isAlive() && !lv.isSpectator()) {
+				preferredTargetUuid = lv.getUUID();
+				Vec3 diff = lv.position().add(0.0, lv.getBbHeight() * 0.4, 0.0).subtract(player.getEyePosition());
+				look = diff.lengthSqr() > 0.01 ? diff.normalize() : player.getLookAngle();
+			} else {
+				look = player.getLookAngle();
+			}
 		} else {
 			look = player.getLookAngle();
 		}
@@ -232,7 +253,7 @@ public final class LaowuCarryHandler {
 		carried.needsSync = true;
 		carried.fallDistance = 0.0;
 
-		access.laowu$launchForcedDuelThrow(player);
+		access.laowu$launchForcedDuelThrow(player, preferredTargetUuid, hasExplicitTarget);
 
 		float pitch = (carried.isBaby() ? 1.28F : 0.96F) + carried.getRandom().nextFloat() * 0.14F;
 		serverLevel.playSound(null, player.blockPosition(), LaowuSounds.CAT_POUNCE, SoundSource.NEUTRAL, 0.95F, pitch);

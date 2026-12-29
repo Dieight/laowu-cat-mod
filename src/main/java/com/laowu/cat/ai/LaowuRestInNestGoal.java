@@ -24,14 +24,6 @@ import net.minecraft.world.level.block.state.BlockState;
  * - Whenever injured (health < maxHealth)
  */
 public final class LaowuRestInNestGoal extends Goal {
-	// Cozy 4-corner huddle offsets inside a single Cat Nest so multiple baby kittens never overlap!
-	private static final double[][] KITTEN_SLOTS = new double[][]{
-		{0.34, 0.34},
-		{0.66, 0.34},
-		{0.34, 0.66},
-		{0.66, 0.66}
-	};
-
 	private final Cat cat;
 	private final LaowuCatAccess access;
 	private int repathTicks;
@@ -113,17 +105,20 @@ public final class LaowuRestInNestGoal extends Goal {
 		}
 		double ox = 0.5;
 		double oz = 0.5;
+		float targetYaw = Float.NaN;
 		if (cat.isBaby() && cat.level().getBlockEntity(nestPos) instanceof CatNestBlockEntity nest) {
 			int idx = nest.getKittenNestSlotIndex(cat.getUUID());
 			if (idx >= 0) {
-				double[] slot = KITTEN_SLOTS[idx % KITTEN_SLOTS.length];
+				double[] slot = CatNestBlockEntity.getKittenSlotOffset(idx);
 				ox = slot[0];
 				oz = slot[1];
+				targetYaw = CatNestBlockEntity.getKittenSlotYaw(idx);
 			}
 		}
 		double cx = nestPos.getX() + ox;
-		double cy = nestPos.getY() + 0.20;
+		double cy = nestPos.getY() + 0.21;
 		double cz = nestPos.getZ() + oz;
+		double horizDistSqr = (cx - cat.getX()) * (cx - cat.getX()) + (cz - cat.getZ()) * (cz - cat.getZ());
 		double distSqr = cat.distanceToSqr(cx, cy, cz);
 
 		if (distSqr > (cat.isBaby() ? 1.15 : 1.35)) {
@@ -136,9 +131,27 @@ public final class LaowuRestInNestGoal extends Goal {
 		}
 
 		// Curled up snugly inside the bound Cat Nest cushion!
+		// Strictly converge baby kittens onto their distinct 4 quadrants (0.0004 = 0.02 block tolerance)
+		// so multiple kittens NEVER stack at center or overlap AABBs!
 		cat.getNavigation().stop();
-		if (distSqr > 0.08) {
-			cat.setDeltaMovement((cx - cat.getX()) * 0.20, cat.getDeltaMovement().y, (cz - cat.getZ()) * 0.20);
+		if (cat.isBaby()) {
+			if (horizDistSqr > 0.0004) {
+				double step = Math.min(1.0, 0.35);
+				double nx = cat.getX() + (cx - cat.getX()) * step;
+				double nz = cat.getZ() + (cz - cat.getZ()) * step;
+				double ny = Math.max(cat.getY(), nestPos.getY() + 0.205);
+				cat.setPos(nx, ny, nz);
+				cat.setDeltaMovement(0.0, 0.0, 0.0);
+			} else {
+				cat.setDeltaMovement(0.0, Math.min(0.0, cat.getDeltaMovement().y), 0.0);
+			}
+			if (!Float.isNaN(targetYaw)) {
+				cat.setYRot(targetYaw);
+				cat.setYBodyRot(targetYaw);
+				cat.setYHeadRot(targetYaw);
+			}
+		} else if (horizDistSqr > 0.01) {
+			cat.setDeltaMovement((cx - cat.getX()) * 0.24, cat.getDeltaMovement().y, (cz - cat.getZ()) * 0.24);
 		}
 		access.laowu$setRestingInNest(true);
 		if (access.laowu$getActionState() != LaowuActionState.NEST_REST || access.laowu$getActionTicks() < 20) {

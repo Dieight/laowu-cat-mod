@@ -153,6 +153,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 						// Kitten grew up into an adult: promote to adult slot if empty, otherwise cleanly release
 						kitIt.remove();
 						changedKittens = true;
+						((LaowuCatAccess) kitten).laowu$setRestingInNest(false);
 						if (nest.boundCatUuid == null && !nest.expeditionActive && !nest.awaitingDeparture) {
 							nest.boundCatUuid = kitten.getUUID();
 							nest.boundCatName = kitten.hasCustomName() ? kitten.getCustomName().getString()
@@ -160,7 +161,6 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 							nest.boundCatLaowu = ((LaowuCatAccess) kitten).laowu$getLaowuValue();
 						} else {
 							((LaowuCatAccess) kitten).laowu$setBoundNestPos(null);
-							((LaowuCatAccess) kitten).laowu$setRestingInNest(false);
 						}
 					}
 				}
@@ -226,7 +226,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		}
 
 		Cat cat = findEligibleCat(serverLevel, player);
-		if (cat == null) {
+		if (cat == null || !isDispatchableAdultCat(cat, player)) {
 			player.sendOverlayMessage(Component.translatable("laowu.nest.msg.no_cat").withStyle(ChatFormatting.RED));
 			return false;
 		}
@@ -728,7 +728,32 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		if (cat.isBaby()) {
 			return this.boundKittenUuids.contains(cat.getUUID());
 		}
-		return cat.getUUID().equals(this.boundCatUuid);
+		// Include boundKittenUuids so a freshly grown-up kitten isn't wiped by CatMixin#tick before serverTick promotes it!
+		return cat.getUUID().equals(this.boundCatUuid) || this.boundKittenUuids.contains(cat.getUUID());
+	}
+
+	// 4 distinct inner cushion quadrants (center-to-center 0.46 blocks vs 0.30 baby cat AABB width -> 0.16 block clear air gap!)
+	public static final double[][] KITTEN_SLOT_OFFSETS = new double[][]{
+		{0.27, 0.27},
+		{0.73, 0.27},
+		{0.27, 0.73},
+		{0.73, 0.73}
+	};
+	public static final float[] KITTEN_SLOT_YAWS = new float[]{
+		-45.0F,
+		45.0F,
+		-135.0F,
+		135.0F
+	};
+
+	public static double[] getKittenSlotOffset(int slotIndex) {
+		int idx = Math.floorMod(slotIndex, KITTEN_SLOT_OFFSETS.length);
+		return KITTEN_SLOT_OFFSETS[idx];
+	}
+
+	public static float getKittenSlotYaw(int slotIndex) {
+		int idx = Math.floorMod(slotIndex, KITTEN_SLOT_YAWS.length);
+		return KITTEN_SLOT_YAWS[idx];
 	}
 
 	public int getKittenNestSlotIndex(UUID kittenUuid) {
@@ -796,14 +821,14 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		Cat liveCat = null;
 		if (this.boundCatUuid != null) {
 			Entity e = serverLevel.getEntity(this.boundCatUuid);
-			if (e instanceof Cat c && c.isAlive()) {
+			if (e instanceof Cat c && c.isAlive() && !c.isBaby()) {
 				liveCat = c;
 			}
 		}
 		if (liveCat == null && this.boundCatUuid == null && !this.expeditionActive && !this.awaitingDeparture) {
 			List<Cat> nearby = serverLevel.getEntitiesOfClass(Cat.class, new AABB(this.worldPosition).inflate(8.0, 4.0, 8.0),
 				c -> {
-					if (!c.isAlive() || !c.isTame() || ((LaowuCatAccess) c).laowu$isDeparting()) {
+					if (!isDispatchableAdultCat(c, null)) {
 						return false;
 					}
 					BlockPos otherBound = ((LaowuCatAccess) c).laowu$getBoundNestPos();
@@ -877,7 +902,21 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		);
 	}
 
+	private static boolean isDispatchableAdultCat(Cat cat, @Nullable Player owner) {
+		if (!cat.isAlive() || cat.isBaby() || !cat.isTame()) {
+			return false;
+		}
+		if (owner != null && !cat.isOwnedBy(owner)) {
+			return false;
+		}
+		LaowuCatAccess access = (LaowuCatAccess) cat;
+		return !access.laowu$isCarried() && !access.laowu$isDeparting();
+	}
+
 	public void rememberCandidateCat(Cat cat) {
+		if (!isDispatchableAdultCat(cat, null)) {
+			return;
+		}
 		this.candidateCatUuid = cat.getUUID();
 		this.candidateCatName = cat.hasCustomName() ? cat.getCustomName().getString() : Component.translatable("laowu.default_cat_name").getString();
 		this.candidateCatLaowu = ((LaowuCatAccess) cat).laowu$getLaowuValue();
@@ -898,22 +937,22 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 
 	@Nullable
 	private Cat findEligibleCat(Level level, Player owner) {
-		// 1) If this nest is bound to a specific cat, strongly honor that 1-to-1 ownership
+		// 1) If this nest is bound to a specific adult cat, strongly honor that 1-to-1 ownership
 		if (this.boundCatUuid != null && level instanceof ServerLevel serverLevel) {
 			Entity bound = serverLevel.getEntity(this.boundCatUuid);
 			if (bound instanceof Cat cat && cat.isAlive()) {
-				if (cat.isTame() && cat.isOwnedBy(owner) && !((LaowuCatAccess) cat).laowu$isDeparting()
+				if (isDispatchableAdultCat(cat, owner)
 					&& this.worldPosition.distToCenterSqr(cat.position()) <= 256.0) {
 					return cat;
 				}
-				// Bound cat is alive elsewhere/out of range -> do NOT steal another cat silently
+				// Bound cat is alive elsewhere/carried/out of range -> do NOT steal another cat silently
 				return null;
 			}
 		}
-		// 2) Otherwise select only nearby UNBOUND cats (never steal a cat bound to another nest!)
+		// 2) Otherwise select only nearby UNBOUND adult cats (never dispatch baby kittens or carried cats!)
 		AABB area = new AABB(this.worldPosition).inflate(10.0, 5.0, 10.0);
 		List<Cat> cats = level.getEntitiesOfClass(Cat.class, area, c -> {
-			if (!c.isAlive() || !c.isTame() || !c.isOwnedBy(owner) || ((LaowuCatAccess) c).laowu$isDeparting()) {
+			if (!isDispatchableAdultCat(c, owner)) {
 				return false;
 			}
 			BlockPos otherBound = ((LaowuCatAccess) c).laowu$getBoundNestPos();
