@@ -110,7 +110,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		}
 
 		if (!nest.pendingLoot.isEmpty() && nest.drainPendingLoot()) {
-			nest.syncBlockState(serverLevel, pos, state);
+			nest.syncBlockState(serverLevel, pos, nest.getBlockState());
 			nest.setChanged();
 		}
 
@@ -483,11 +483,16 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 				}
 			}
 		}
-		// Pass 2: place into empty loot slots 2..10
+		// Pass 2: place into empty loot slots 2..10 (copy/split so items[] and pendingLoot never alias)
 		for (int i = LOOT_START; i < TOTAL_SLOTS; i++) {
 			if (this.items.get(i).isEmpty()) {
-				this.items.set(i, remaining);
-				return ItemStack.EMPTY;
+				int max = this.getMaxStackSize(remaining);
+				if (remaining.getCount() <= max) {
+					this.items.set(i, remaining.copy());
+					remaining.setCount(0);
+					return ItemStack.EMPTY;
+				}
+				this.items.set(i, remaining.split(max));
 			}
 		}
 		return remaining;
@@ -808,9 +813,9 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 	public ItemStack removeItem(int slot, int amount) {
 		ItemStack removed = ContainerHelper.removeItem(this.items, slot, amount);
 		if (!removed.isEmpty()) {
-			if (slot >= LOOT_START && slot < TOTAL_SLOTS) {
-				drainPendingLoot();
-			}
+			// Do NOT drain pendingLoot synchronously here: vanilla hoppers (and external transfer handlers)
+			// speculatively call removeItem() and roll back via setCount()/setItem() if insertion fails.
+			// PendingLoot is safely drained on the next independent serverTick() after transactions commit.
 			setChanged();
 			if (this.level != null && !this.level.isClientSide()) {
 				syncBlockState(this.level, this.worldPosition, this.getBlockState());
@@ -821,21 +826,14 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 
 	@Override
 	public ItemStack removeItemNoUpdate(int slot) {
-		ItemStack taken = ContainerHelper.takeItem(this.items, slot);
-		if (!taken.isEmpty() && slot >= LOOT_START && slot < TOTAL_SLOTS) {
-			drainPendingLoot();
-		}
-		return taken;
+		return ContainerHelper.takeItem(this.items, slot);
 	}
 
 	@Override
 	public void setItem(int slot, ItemStack stack) {
 		this.items.set(slot, stack);
-		if (stack.getCount() > this.getMaxStackSize()) {
-			stack.setCount(this.getMaxStackSize());
-		}
-		if (stack.isEmpty() && slot >= LOOT_START && slot < TOTAL_SLOTS) {
-			drainPendingLoot();
+		if (!stack.isEmpty() && stack.getCount() > this.getMaxStackSize(stack)) {
+			stack.setCount(this.getMaxStackSize(stack));
 		}
 		setChanged();
 		if (this.level != null && !this.level.isClientSide()) {
@@ -880,6 +878,17 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 
 	public int getPendingLootCount() {
 		return pendingLoot.size();
+	}
+
+	/** Returns defensive copies of currently queued overflow stacks in priority order (diary first). */
+	public List<ItemStack> getPendingLootSnapshot() {
+		List<ItemStack> copy = new ArrayList<>(this.pendingLoot.size());
+		for (ItemStack stack : this.pendingLoot) {
+			if (!stack.isEmpty()) {
+				copy.add(stack.copy());
+			}
+		}
+		return copy;
 	}
 
 	public FoodEffect getActiveFoodEffect() {

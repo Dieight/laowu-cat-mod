@@ -6,14 +6,20 @@ import com.laowu.cat.LaowuCatAccess;
 import com.laowu.client.gui.CatNestScreen;
 import com.laowu.expedition.ConvertTableCompat;
 import com.laowu.expedition.ExpeditionDataManager;
+import com.laowu.expedition.ExpeditionDiaryBuilder;
+import com.laowu.expedition.ExpeditionLootGenerator;
 import com.laowu.expedition.ExpeditionTerrain;
 import com.laowu.expedition.FoodBonusRegistry;
 import com.laowu.expedition.FoodEffect;
 import com.laowu.nest.CatNestBlock;
 import com.laowu.nest.CatNestBlockEntity;
+import com.laowu.nest.CatNestMenu;
 import com.laowu.nest.CatNestState;
+import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -26,23 +32,32 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.Container;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.feline.Cat;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.zombie.Zombie;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.AABB;
 
 /**
@@ -291,9 +306,9 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			context.waitTicks(6);
 			context.takeScreenshot(TestScreenshotOptions.of("05_cat_nest_ready_and_returned_cat").withSize(1280, 720));
 
-			// ==================== REGRESSION SUITE (Round 2 Hardening) ====================
+			// ==================== REGRESSION SUITE (Round 2 & 3 Hardening) ====================
 			runMidDepartureReloadAndRefundRegression(singleplayer, context, origin.offset(-3, 0, 3));
-			runDiaryFullNestAndOverflowRegression(singleplayer, origin.offset(-3, 0, 5));
+			runDiaryFullNestAndOverflowRegression(singleplayer, context, origin.offset(-3, 2, 5));
 			runNonHardcodedFoodBreadReloadRegression(singleplayer, origin.offset(3, 0, 5));
 			runFrostDatapackAndOptionalModRegression(singleplayer, context);
 		}
@@ -405,13 +420,29 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * Regression 2: Diary ALWAYS lands in output slots across 10 fixed seeds even with Enchanted Golden Apple,
-	 * AND on a 9/9 full nest, diary queues at pendingLoot[0] and auto-drains into the first freed slot with zero floor drops.
+	 * Regression 2:
+	 * 2A) Diary ALWAYS lands in output slots across 10 fixed seeds with Enchanted Golden Apple (0 floor drops).
+	 * 2B) Real blocked vanilla hopper (5x Dirt 63) below 9/9 full nest (9x Cobble 1 + PendingLoot) across 20 real ticks
+	 *     + save/reload conserves 100% of items & diary; freeing downstream space lets the real hopper + chest drain
+	 *     EVERY item (diary first!) with exact multiset conservation.
+	 * 2C) Same-item full-stack (64) blocked rollback AND partial-success (63->64) followed by blocked rollback conserve 100%.
+	 * 2D) Real CatNestMenu GUI direct click (PICKUP), Shift-click (QUICK_MOVE), and full-inventory guard.
+	 * 2E) Breaking Cat Nest with active PendingLoot drops every slot + every queued stack (diary included) with 1:1 conservation.
+	 * 2F) When ConvertTable is loaded, real ConnectionRod conversion extracts loot without touching food/keepsake and
+	 *     safely refills the freed slot with the Expedition Diary on serverTick.
 	 */
-	private static void runDiaryFullNestAndOverflowRegression(TestSingleplayerContext singleplayer, BlockPos testNestPos) {
+	private static void runDiaryFullNestAndOverflowRegression(
+		TestSingleplayerContext singleplayer, ClientGameTestContext context, BlockPos testNestPos
+	) {
+		// 2A + 2B setup: empty-nest 10 seeds, then 9x Cobble x1 full-nest return + reload + blocked vanilla hopper
+		final Map<String, Integer>[] expectedDrainMultiset = new Map[]{Map.of()};
+		final int[] initialPendingCount = new int[]{0};
+
 		singleplayer.getServer().runOnServer(server -> {
 			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
 			ServerLevel level = (ServerLevel) player.level();
+			level.setBlock(testNestPos.below(2), Blocks.STONE.defaultBlockState(), 3);
+			level.setBlock(testNestPos.below(), Blocks.STONE.defaultBlockState(), 3);
 			level.setBlock(testNestPos, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
 			CatNestBlockEntity nest = (CatNestBlockEntity) level.getBlockEntity(testNestPos);
 			if (nest == null) throw new AssertionError("Missing overflow test nest");
@@ -449,16 +480,16 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 				}
 			}
 
-			// 2B: Pre-filled 9/9 full nest -> diary & loot buffer into pendingLoot, auto-drain diary FIRST on slot free!
+			// 2B: Pre-filled 9/9 full nest with 1 Cobblestone per slot (exact blocked-hopper rollback repro!)
 			nest.clearContent();
 			for (int i = CatNestBlockEntity.LOOT_START; i < CatNestBlockEntity.TOTAL_SLOTS; i++) {
-				nest.setItem(i, new ItemStack(Items.COBBLESTONE, 64));
+				nest.setItem(i, new ItemStack(Items.COBBLESTONE, 1));
 			}
 			nest.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.COOKED_SALMON, 1));
-			if (!nest.tryStartExpedition(player, ExpeditionTerrain.HIGHLAND)) {
+			if (!nest.tryStartExpedition(player, ExpeditionTerrain.LOWLAND)) {
 				throw new AssertionError("Failed to start full-nest expedition");
 			}
-			if (!nest.forceCompleteNow(RandomSource.create(4242L))) {
+			if (!nest.forceCompleteNow(RandomSource.create(1802L))) {
 				throw new AssertionError("Failed to complete full-nest expedition");
 			}
 			if (nest.getPendingLootCount() < 2) {
@@ -467,22 +498,495 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			if (!level.getEntitiesOfClass(ItemEntity.class, new AABB(testNestPos).inflate(3.0)).isEmpty()) {
 				throw new AssertionError("Full-nest expedition spilled items on ground instead of buffering");
 			}
-			// Free a single slot -> Expedition Diary MUST be the very first item auto-drained into that slot!
-			nest.removeItem(CatNestBlockEntity.LOOT_START, 64);
-			ItemStack firstRecovered = nest.getItem(CatNestBlockEntity.LOOT_START);
-			if (!firstRecovered.is(LaowuBlocksAndItems.EXPEDITION_DIARY) || !firstRecovered.has(DataComponents.WRITTEN_BOOK_CONTENT)) {
-				throw new AssertionError("Expected Expedition Diary to auto-drain FIRST into freed slot, got " + firstRecovered);
+			// Verify save & reload preserves all PendingLoot stacks and Diary at head
+			CompoundTag saved = nest.saveCustomOnly(level.registryAccess());
+			nest.loadCustomOnly(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), saved));
+			List<ItemStack> pendingBefore = nest.getPendingLootSnapshot();
+			if (pendingBefore.isEmpty() || !pendingBefore.getFirst().is(LaowuBlocksAndItems.EXPEDITION_DIARY)
+				|| !pendingBefore.getFirst().has(DataComponents.WRITTEN_BOOK_CONTENT)) {
+				throw new AssertionError("Expected readable Expedition Diary at pendingLoot[0] after reload, got " + pendingBefore);
 			}
-			// Drain remaining cobblestone slots until pendingLoot completely empties
-			for (int pass = 0; pass < 3 && nest.getPendingLootCount() > 0; pass++) {
-				for (int i = CatNestBlockEntity.LOOT_START; i < CatNestBlockEntity.TOTAL_SLOTS; i++) {
-					nest.removeItem(i, 64);
-				}
-			}
-			if (nest.getPendingLootCount() != 0) {
-				throw new AssertionError("Expected pendingLoot to fully drain once output slots cleared, left=" + nest.getPendingLootCount());
+			initialPendingCount[0] = pendingBefore.size();
+			expectedDrainMultiset[0] = snapshotNestOutputAndPending(nest);
+
+			// Place REAL vanilla Hopper below, filled with 5x Dirt x63 (spare capacity so hopper runs real extraction attempts!)
+			level.setBlock(testNestPos.below(), Blocks.HOPPER.defaultBlockState(), 3);
+			Container hopper = (Container) level.getBlockEntity(testNestPos.below());
+			if (hopper == null) throw new AssertionError("Missing blocked test hopper");
+			for (int i = 0; i < hopper.getContainerSize(); i++) {
+				hopper.setItem(i, new ItemStack(Items.DIRT, 63));
 			}
 		});
+
+		// Advance 20 real server ticks with the blocked non-full vanilla hopper hammering CatNestBlockEntity!
+		context.waitTicks(20);
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			CatNestBlockEntity nest = (CatNestBlockEntity) level.getBlockEntity(testNestPos);
+			Container hopper = (Container) level.getBlockEntity(testNestPos.below());
+			if (nest == null || hopper == null) throw new AssertionError("Missing nest/hopper after blocked ticks");
+
+			int hopperDirt = countItem(hopper, 0, hopper.getContainerSize(), Items.DIRT);
+			int hopperCobble = countItem(hopper, 0, hopper.getContainerSize(), Items.COBBLESTONE);
+			int nestCobble = countItem(nest, CatNestBlockEntity.LOOT_START, CatNestBlockEntity.TOTAL_SLOTS, Items.COBBLESTONE);
+			if (hopperDirt != 315 || hopperCobble != 0 || nestCobble != 9) {
+				throw new AssertionError("Blocked hopper state unexpected: dirt=" + hopperDirt
+					+ ", hopperCobble=" + hopperCobble + ", nestCobble=" + nestCobble);
+			}
+			List<ItemStack> pendingAfter = nest.getPendingLootSnapshot();
+			if (pendingAfter.size() != initialPendingCount[0]
+				|| !pendingAfter.getFirst().is(LaowuBlocksAndItems.EXPEDITION_DIARY)
+				|| !pendingAfter.getFirst().has(DataComponents.WRITTEN_BOOK_CONTENT)) {
+				throw new AssertionError("Blocked vanilla hopper corrupted PendingLoot! before="
+					+ initialPendingCount[0] + ", after=" + pendingAfter);
+			}
+			Map<String, Integer> afterBlockedMultiset = snapshotNestOutputAndPending(nest);
+			if (!expectedDrainMultiset[0].equals(afterBlockedMultiset)) {
+				throw new AssertionError("Blocked vanilla hopper altered item multiset! expected="
+					+ expectedDrainMultiset[0] + ", actual=" + afterBlockedMultiset);
+			}
+			if (!level.getEntitiesOfClass(ItemEntity.class, new AABB(testNestPos).inflate(4.0)).isEmpty()) {
+				throw new AssertionError("Blocked hopper caused unexpected ground drops");
+			}
+
+			// Now free downstream space: empty hopper + place real vanilla chest beneath it
+			for (int i = 0; i < hopper.getContainerSize(); i++) {
+				hopper.setItem(i, ItemStack.EMPTY);
+			}
+			level.setBlock(testNestPos.below(2), Blocks.CHEST.defaultBlockState(), 3);
+		});
+
+		// Verify Diary is the VERY FIRST item auto-drained into slot 2 once the real hopper pulls Cobblestone #1!
+		boolean diaryMovedToSlotFirst = false;
+		for (int tick = 0; tick < 16; tick++) {
+			context.waitTicks(1);
+			Boolean inSlot = singleplayer.getServer().computeOnServer(server -> {
+				CatNestBlockEntity nest = (CatNestBlockEntity) server.overworld().getBlockEntity(testNestPos);
+				if (nest == null) return false;
+				ItemStack s = nest.getItem(CatNestBlockEntity.LOOT_START);
+				return s.is(LaowuBlocksAndItems.EXPEDITION_DIARY) && s.has(DataComponents.WRITTEN_BOOK_CONTENT);
+			});
+			if (Boolean.TRUE.equals(inSlot)) {
+				diaryMovedToSlotFirst = true;
+				break;
+			}
+		}
+		if (!diaryMovedToSlotFirst) {
+			throw new AssertionError("Expected Expedition Diary to auto-drain FIRST into slot 2 after real hopper extraction");
+		}
+
+		// Let the real vanilla hopper + chest automatically drain ALL 9 initial slots + ALL PendingLoot stacks
+		singleplayer.getServer().runCommand("tick rate 100");
+		try {
+			for (int step = 0; step < 120; step++) {
+				context.waitTicks(10);
+				Boolean drainedAll = singleplayer.getServer().computeOnServer(server -> {
+					ServerLevel level = server.overworld();
+					CatNestBlockEntity nest = (CatNestBlockEntity) level.getBlockEntity(testNestPos);
+					Container hopper = (Container) level.getBlockEntity(testNestPos.below());
+					return nest != null && hopper != null && !nest.hasLootWaiting() && hopper.isEmpty();
+				});
+				if (Boolean.TRUE.equals(drainedAll)) {
+					break;
+				}
+			}
+		} finally {
+			singleplayer.getServer().runCommand("tick rate 20");
+		}
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			CatNestBlockEntity nest = (CatNestBlockEntity) level.getBlockEntity(testNestPos);
+			Container hopper = (Container) level.getBlockEntity(testNestPos.below());
+			Container chest = (Container) level.getBlockEntity(testNestPos.below(2));
+			if (nest == null || hopper == null || chest == null) throw new AssertionError("Missing drain test blocks");
+			if (nest.hasLootWaiting() || nest.getPendingLootCount() != 0) {
+				throw new AssertionError("Expected real hopper to completely drain nest & pendingLoot, left pending="
+					+ nest.getPendingLootCount());
+			}
+			if (level.getBlockState(testNestPos).getValue(CatNestBlock.NEST_STATE) != CatNestState.IDLE) {
+				throw new AssertionError("Expected emptied nest blockstate to return to IDLE");
+			}
+			Map<String, Integer> collected = new HashMap<>();
+			addContainerToMultiset(collected, hopper, 0, hopper.getContainerSize());
+			addContainerToMultiset(collected, chest, 0, chest.getContainerSize());
+			if (!expectedDrainMultiset[0].equals(collected)) {
+				throw new AssertionError("Exact multiset mismatch after full real hopper drain! expected="
+					+ expectedDrainMultiset[0] + ", collected=" + collected);
+			}
+			boolean readableDiaryInChest = false;
+			for (int i = 0; i < chest.getContainerSize(); i++) {
+				ItemStack st = chest.getItem(i);
+				if (st.is(LaowuBlocksAndItems.EXPEDITION_DIARY) && st.has(DataComponents.WRITTEN_BOOK_CONTENT)) {
+					readableDiaryInChest = true;
+					break;
+				}
+			}
+			if (!readableDiaryInChest) {
+				throw new AssertionError("Readable Expedition Diary missing from downstream chest after hopper drain");
+			}
+			if (!level.getEntitiesOfClass(ItemEntity.class, new AABB(testNestPos).inflate(4.0)).isEmpty()) {
+				throw new AssertionError("Unexpected floor drops after real hopper drain");
+			}
+		});
+
+		// 2C: Same-item full-stack (64) blocked rollback + partial-merge (63->64) then blocked rollback
+		BlockPos sameItemPos = testNestPos.east(3);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			level.setBlock(sameItemPos.below(2), Blocks.STONE.defaultBlockState(), 3);
+			level.setBlock(sameItemPos, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+			CatNestBlockEntity nest = (CatNestBlockEntity) level.getBlockEntity(sameItemPos);
+			if (nest == null) throw new AssertionError("Missing same-item rollback test nest");
+
+			nest.setItem(CatNestBlockEntity.LOOT_START, new ItemStack(Items.COBBLESTONE, 64));
+			for (int i = CatNestBlockEntity.LOOT_START + 1; i < CatNestBlockEntity.TOTAL_SLOTS; i++) {
+				nest.setItem(i, new ItemStack(Items.GRANITE, 1));
+			}
+			loadPendingLootViaNbt(level, nest, List.of(
+				createTestDiary("回滚测试猫"),
+				new ItemStack(Items.COBBLESTONE, 5),
+				new ItemStack(Items.EMERALD, 3)
+			));
+
+			// Blocked hopper: 4x Dirt x63 (spare capacity so hopper runs!) + 1x Cobblestone x64 (full for cobble!)
+			level.setBlock(sameItemPos.below(), Blocks.HOPPER.defaultBlockState(), 3);
+			Container hopper = (Container) level.getBlockEntity(sameItemPos.below());
+			if (hopper == null) throw new AssertionError("Missing same-item test hopper");
+			for (int i = 0; i < 4; i++) {
+				hopper.setItem(i, new ItemStack(Items.DIRT, 63));
+			}
+			hopper.setItem(4, new ItemStack(Items.COBBLESTONE, 64));
+		});
+		context.waitTicks(20);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			CatNestBlockEntity nest = (CatNestBlockEntity) level.getBlockEntity(sameItemPos);
+			Container hopper = (Container) level.getBlockEntity(sameItemPos.below());
+			if (nest == null || hopper == null) throw new AssertionError("Missing same-item nest/hopper");
+			List<ItemStack> pending = nest.getPendingLootSnapshot();
+			if (nest.getItem(CatNestBlockEntity.LOOT_START).getCount() != 64
+				|| pending.size() != 3
+				|| !pending.get(0).is(LaowuBlocksAndItems.EXPEDITION_DIARY)
+				|| !pending.get(1).is(Items.COBBLESTONE) || pending.get(1).getCount() != 5
+				|| !pending.get(2).is(Items.EMERALD) || pending.get(2).getCount() != 3) {
+				throw new AssertionError("Same-item 64-stack blocked rollback corrupted PendingLoot! slot2="
+					+ nest.getItem(CatNestBlockEntity.LOOT_START) + ", pending=" + pending);
+			}
+			// Now allow EXACTLY 1 Cobblestone into hopper slot 4 (63 -> 64), then block again!
+			hopper.setItem(4, new ItemStack(Items.COBBLESTONE, 63));
+		});
+		context.waitTicks(20);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			CatNestBlockEntity nest = (CatNestBlockEntity) level.getBlockEntity(sameItemPos);
+			Container hopper = (Container) level.getBlockEntity(sameItemPos.below());
+			if (nest == null || hopper == null) throw new AssertionError("Missing partial-merge nest/hopper");
+			List<ItemStack> pending = nest.getPendingLootSnapshot();
+			if (hopper.getItem(4).getCount() != 64
+				|| nest.getItem(CatNestBlockEntity.LOOT_START).getCount() != 64
+				|| pending.size() != 3
+				|| !pending.get(0).is(LaowuBlocksAndItems.EXPEDITION_DIARY)
+				|| !pending.get(1).is(Items.COBBLESTONE) || pending.get(1).getCount() != 4
+				|| !pending.get(2).is(Items.EMERALD) || pending.get(2).getCount() != 3) {
+				throw new AssertionError("Partial-merge (63->64) + subsequent blocked rollback broke conservation! hopper4="
+					+ hopper.getItem(4) + ", slot2=" + nest.getItem(CatNestBlockEntity.LOOT_START) + ", pending=" + pending);
+			}
+		});
+
+		// 2D: Real CatNestMenu GUI direct click (PICKUP), Shift-click (QUICK_MOVE), and full-inventory guard
+		BlockPos guiPos = testNestPos.east(6);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			level.setBlock(guiPos.below(), Blocks.STONE.defaultBlockState(), 3);
+			level.setBlock(guiPos, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+			CatNestBlockEntity nest = (CatNestBlockEntity) level.getBlockEntity(guiPos);
+			if (nest == null) throw new AssertionError("Missing GUI extraction test nest");
+
+			for (int i = CatNestBlockEntity.LOOT_START; i < CatNestBlockEntity.TOTAL_SLOTS; i++) {
+				nest.setItem(i, new ItemStack(Items.COBBLESTONE, 1));
+			}
+			loadPendingLootViaNbt(level, nest, List.of(
+				createTestDiary("界面点击猫"),
+				new ItemStack(Items.EMERALD, 2),
+				new ItemStack(Items.DIAMOND, 1)
+			));
+
+			// Full player inventory Shift-click must fail safely without losing PendingLoot
+			player.setPos(guiPos.getX() + 0.5, guiPos.getY(), guiPos.getZ() - 1.5);
+			for (int i = 0; i < 36; i++) {
+				player.getInventory().setItem(i, new ItemStack(Items.STONE, 64));
+			}
+			player.openMenu(nest);
+			if (!(player.containerMenu instanceof CatNestMenu menu)) {
+				throw new AssertionError("Failed to open CatNestMenu for GUI click regression");
+			}
+			menu.clicked(CatNestBlockEntity.LOOT_START, 0, ContainerInput.QUICK_MOVE, player);
+		});
+		context.waitTicks(2);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			CatNestBlockEntity nest = (CatNestBlockEntity) server.overworld().getBlockEntity(guiPos);
+			if (nest == null || !(player.containerMenu instanceof CatNestMenu menu)) {
+				throw new AssertionError("Missing menu/nest after full-inv Shift-click");
+			}
+			if (!nest.getItem(CatNestBlockEntity.LOOT_START).is(Items.COBBLESTONE) || nest.getPendingLootCount() != 3) {
+				throw new AssertionError("Full-inventory Shift-click unexpectedly mutated nest/pendingLoot");
+			}
+			// Clear player inventory and perform direct PICKUP click on slot 2
+			player.getInventory().clearContent();
+			menu.clicked(CatNestBlockEntity.LOOT_START, 0, ContainerInput.PICKUP, player);
+			if (!menu.getCarried().is(Items.COBBLESTONE) || menu.getCarried().getCount() != 1) {
+				throw new AssertionError("Direct PICKUP click did not pick up Cobblestone x1, carried=" + menu.getCarried());
+			}
+			menu.setCarried(ItemStack.EMPTY);
+		});
+		context.waitTicks(2);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			CatNestBlockEntity nest = (CatNestBlockEntity) server.overworld().getBlockEntity(guiPos);
+			if (nest == null || !(player.containerMenu instanceof CatNestMenu menu)) {
+				throw new AssertionError("Missing menu/nest after PICKUP click");
+			}
+			ItemStack refilled = nest.getItem(CatNestBlockEntity.LOOT_START);
+			if (!refilled.is(LaowuBlocksAndItems.EXPEDITION_DIARY) || !refilled.has(DataComponents.WRITTEN_BOOK_CONTENT)
+				|| menu.getPendingLootCount() != 2) {
+				throw new AssertionError("Expected readable Diary to refill slot 2 first after PICKUP, got "
+					+ refilled + ", pending=" + menu.getPendingLootCount());
+			}
+			// Shift-click Diary from slot 2 AND Cobblestone from slot 3 into player inventory!
+			menu.clicked(CatNestBlockEntity.LOOT_START, 0, ContainerInput.QUICK_MOVE, player);
+			menu.clicked(CatNestBlockEntity.LOOT_START + 1, 0, ContainerInput.QUICK_MOVE, player);
+		});
+		context.waitTicks(2);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			CatNestBlockEntity nest = (CatNestBlockEntity) server.overworld().getBlockEntity(guiPos);
+			if (nest == null) throw new AssertionError("Missing nest after Shift-click");
+			boolean diaryInPlayerInv = false;
+			int cobbleInPlayerInv = 0;
+			for (int i = 0; i < 36; i++) {
+				ItemStack st = player.getInventory().getItem(i);
+				if (st.is(LaowuBlocksAndItems.EXPEDITION_DIARY) && st.has(DataComponents.WRITTEN_BOOK_CONTENT)) {
+					diaryInPlayerInv = true;
+				} else if (st.is(Items.COBBLESTONE)) {
+					cobbleInPlayerInv += st.getCount();
+				}
+			}
+			if (!diaryInPlayerInv || cobbleInPlayerInv != 1) {
+				throw new AssertionError("Shift-click failed to deliver Diary + Cobble to player inv: diary="
+					+ diaryInPlayerInv + ", cobble=" + cobbleInPlayerInv);
+			}
+			if (!nest.getItem(CatNestBlockEntity.LOOT_START).is(Items.EMERALD)
+				|| nest.getItem(CatNestBlockEntity.LOOT_START).getCount() != 2
+				|| !nest.getItem(CatNestBlockEntity.LOOT_START + 1).is(Items.DIAMOND)
+				|| nest.getItem(CatNestBlockEntity.LOOT_START + 1).getCount() != 1
+				|| nest.getPendingLootCount() != 0) {
+				throw new AssertionError("Expected Emerald x2 and Diamond x1 drained in priority order after Shift-clicks! slot2="
+					+ nest.getItem(CatNestBlockEntity.LOOT_START) + ", slot3=" + nest.getItem(CatNestBlockEntity.LOOT_START + 1)
+					+ ", pending=" + nest.getPendingLootCount());
+			}
+			player.closeContainer();
+			player.getInventory().clearContent();
+		});
+
+		// 2E: Breaking Cat Nest with active PendingLoot drops every single item with 1:1 conservation
+		BlockPos breakPos = testNestPos.east(9);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			level.setBlock(breakPos.below(), Blocks.STONE.defaultBlockState(), 3);
+			level.setBlock(breakPos, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+			CatNestBlockEntity nest = (CatNestBlockEntity) level.getBlockEntity(breakPos);
+			if (nest == null) throw new AssertionError("Missing break-test nest");
+
+			nest.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.COOKED_SALMON, 2));
+			nest.setItem(CatNestBlockEntity.SLOT_KEEPSAKE, new ItemStack(Items.PINK_TULIP, 1));
+			for (int i = CatNestBlockEntity.LOOT_START; i < CatNestBlockEntity.TOTAL_SLOTS; i++) {
+				nest.setItem(i, new ItemStack(Items.COBBLESTONE, 1));
+			}
+			loadPendingLootViaNbt(level, nest, List.of(
+				createTestDiary("拆窝保护猫"),
+				new ItemStack(Items.GOLD_INGOT, 4)
+			));
+
+			for (ItemEntity existing : level.getEntitiesOfClass(ItemEntity.class, new AABB(breakPos).inflate(4.0))) {
+				existing.discard();
+			}
+			level.destroyBlock(breakPos, true);
+
+			Map<String, Integer> expectedDrops = new HashMap<>();
+			expectedDrops.put(BuiltInRegistries.ITEM.getKey(LaowuBlocksAndItems.CAT_NEST_ITEM).toString(), 1);
+			expectedDrops.put(BuiltInRegistries.ITEM.getKey(Items.COOKED_SALMON).toString(), 2);
+			expectedDrops.put(BuiltInRegistries.ITEM.getKey(Items.PINK_TULIP).toString(), 1);
+			expectedDrops.put(BuiltInRegistries.ITEM.getKey(Items.COBBLESTONE).toString(), 9);
+			expectedDrops.put(BuiltInRegistries.ITEM.getKey(LaowuBlocksAndItems.EXPEDITION_DIARY).toString(), 1);
+			expectedDrops.put(BuiltInRegistries.ITEM.getKey(Items.GOLD_INGOT).toString(), 4);
+
+			Map<String, Integer> actualDrops = new HashMap<>();
+			boolean readableDiaryDropped = false;
+			for (ItemEntity drop : level.getEntitiesOfClass(ItemEntity.class, new AABB(breakPos).inflate(4.0))) {
+				ItemStack st = drop.getItem();
+				if (st.is(LaowuBlocksAndItems.EXPEDITION_DIARY) && st.has(DataComponents.WRITTEN_BOOK_CONTENT)) {
+					readableDiaryDropped = true;
+				}
+				String id = BuiltInRegistries.ITEM.getKey(st.getItem()).toString();
+				actualDrops.merge(id, st.getCount(), Integer::sum);
+				drop.discard();
+			}
+			if (!expectedDrops.equals(actualDrops) || !readableDiaryDropped) {
+				throw new AssertionError("Breaking nest with PendingLoot broke 1:1 drop conservation! expected="
+					+ expectedDrops + ", actual=" + actualDrops + ", readableDiary=" + readableDiaryDropped);
+			}
+		});
+
+		// 2F: When ConvertTable is installed, test REAL ConnectionRod conversion + safe PendingLoot diary refill!
+		if (ConvertTableCompat.isConvertTableLoaded()) {
+			BlockPos ctNestPos = testNestPos.west(5);
+			BlockPos tablePos = ctNestPos.east(2);
+			BlockPos outChestPos = ctNestPos.east(4);
+			singleplayer.getServer().runOnServer(server -> {
+				ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+				ServerLevel level = (ServerLevel) player.level();
+				player.setGameMode(GameType.CREATIVE);
+				player.setPos(tablePos.getX() + 0.5, tablePos.getY(), tablePos.getZ() - 1.5);
+				for (BlockPos p : List.of(ctNestPos, tablePos, outChestPos)) {
+					level.setBlock(p.below(), Blocks.STONE.defaultBlockState(), 3);
+				}
+				level.setBlock(ctNestPos, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+				CatNestBlockEntity nest = (CatNestBlockEntity) level.getBlockEntity(ctNestPos);
+				if (nest == null) throw new AssertionError("Missing CT rod test nest");
+
+				nest.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.BREAD, 1));
+				nest.setItem(CatNestBlockEntity.SLOT_KEEPSAKE, new ItemStack(Items.CACTUS, 1));
+				nest.setItem(CatNestBlockEntity.LOOT_START, new ItemStack(Items.OAK_PLANKS, 8));
+				for (int i = CatNestBlockEntity.LOOT_START + 1; i < CatNestBlockEntity.TOTAL_SLOTS; i++) {
+					nest.setItem(i, new ItemStack(Items.GRANITE, 1));
+				}
+				loadPendingLootViaNbt(level, nest, List.of(
+					createTestDiary("连接棒转换猫"),
+					new ItemStack(Items.EMERALD, 2)
+				));
+
+				var tableBlock = BuiltInRegistries.BLOCK.getValue(Identifier.parse("convert_table:black_gold_conversion_table"));
+				level.setBlock(tablePos, tableBlock.defaultBlockState(), 3);
+				level.setBlock(outChestPos, Blocks.CHEST.defaultBlockState(), 3);
+				Container tableContainer = (Container) level.getBlockEntity(tablePos);
+				if (tableContainer == null) throw new AssertionError("Missing ConvertTable block entity");
+				tableContainer.setItem(0, new ItemStack(Items.OAK_PLANKS, 1));
+				tableContainer.setItem(1, new ItemStack(Items.GOLD_NUGGET, 2));
+
+				try {
+					Class<?> rodClass = Class.forName("com.example.converttable.ConnectionRod");
+					Item rodItem = (Item) rodClass.getField("ITEM").get(null);
+					Method clickMethod = rodClass.getMethod(
+						"click", Player.class, Level.class, InteractionHand.class, BlockPos.class, Direction.class, boolean.class);
+
+					player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(rodItem));
+					clickMethod.invoke(null, player, level, InteractionHand.MAIN_HAND, tablePos, Direction.UP, true);
+					clickMethod.invoke(null, player, level, InteractionHand.MAIN_HAND, ctNestPos, Direction.NORTH, true);
+					clickMethod.invoke(null, player, level, InteractionHand.MAIN_HAND, tablePos, Direction.UP, false);
+					clickMethod.invoke(null, player, level, InteractionHand.MAIN_HAND, outChestPos, Direction.NORTH, false);
+					player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+
+					BlockEntity tableBe = level.getBlockEntity(tablePos);
+					Method convertMethod = tableBe.getClass().getMethod("convert", boolean.class, Player.class);
+					Object started = convertMethod.invoke(tableBe, false, player);
+					if (!Boolean.TRUE.equals(started)) {
+						throw new AssertionError("ConvertTable real ConnectionRod conversion failed to start");
+					}
+				} catch (ReflectiveOperationException e) {
+					throw new AssertionError("Failed to invoke ConvertTable ConnectionRod via reflection", e);
+				}
+			});
+
+			context.waitTicks(100);
+
+			singleplayer.getServer().runOnServer(server -> {
+				ServerLevel level = server.overworld();
+				CatNestBlockEntity nest = (CatNestBlockEntity) level.getBlockEntity(ctNestPos);
+				Container outChest = (Container) level.getBlockEntity(outChestPos);
+				if (nest == null || outChest == null) throw new AssertionError("Missing CT rod test blocks after conversion");
+
+				int convertedPlanks = 0;
+				for (int i = 0; i < outChest.getContainerSize(); i++) {
+					ItemStack st = outChest.getItem(i);
+					if (!st.isEmpty()) {
+						convertedPlanks += st.getCount();
+					}
+				}
+				if (convertedPlanks != 8) {
+					throw new AssertionError("Expected 8 converted planks in CT output chest, got " + convertedPlanks);
+				}
+				if (!nest.getItem(CatNestBlockEntity.SLOT_FOOD).is(Items.BREAD)
+					|| !nest.getItem(CatNestBlockEntity.SLOT_KEEPSAKE).is(Items.CACTUS)) {
+					throw new AssertionError("ConvertTable ConnectionRod unexpectedly touched food or keepsake slot");
+				}
+				ItemStack refilledSlot2 = nest.getItem(CatNestBlockEntity.LOOT_START);
+				if (!refilledSlot2.is(LaowuBlocksAndItems.EXPEDITION_DIARY)
+					|| !refilledSlot2.has(DataComponents.WRITTEN_BOOK_CONTENT)
+					|| nest.getPendingLootCount() != 1) {
+					throw new AssertionError("Expected Diary to safely refill slot 2 after CT ConnectionRod extraction! slot2="
+						+ refilledSlot2 + ", pending=" + nest.getPendingLootCount());
+				}
+			});
+		}
+	}
+
+	private static ItemStack createTestDiary(String catName) {
+		ExpeditionLootGenerator.ExpeditionOutcome dummy = new ExpeditionLootGenerator.ExpeditionOutcome(
+			List.of(new ItemStack(Items.EMERALD, 1)),
+			List.of(catName + " 在旅途中守住了所有战利品与小记喵！"),
+			false,
+			0
+		);
+		return ExpeditionDiaryBuilder.createDiary(catName, 75, ExpeditionTerrain.LOWLAND, "熟鲑鱼", dummy);
+	}
+
+	private static void loadPendingLootViaNbt(ServerLevel level, CatNestBlockEntity nest, List<ItemStack> queued) {
+		CompoundTag saved = nest.saveCustomOnly(level.registryAccess());
+		TagValueOutput out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
+		ValueOutput.TypedOutputList<ItemStack> pendingList = out.list("PendingLoot", ItemStack.CODEC);
+		for (ItemStack st : queued) {
+			pendingList.add(st);
+		}
+		CompoundTag extra = out.buildResult();
+		if (extra.contains("PendingLoot")) {
+			saved.put("PendingLoot", extra.get("PendingLoot"));
+		}
+		nest.loadCustomOnly(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), saved));
+	}
+
+	private static Map<String, Integer> snapshotNestOutputAndPending(CatNestBlockEntity nest) {
+		Map<String, Integer> map = new HashMap<>();
+		addContainerToMultiset(map, nest, CatNestBlockEntity.LOOT_START, CatNestBlockEntity.TOTAL_SLOTS);
+		for (ItemStack st : nest.getPendingLootSnapshot()) {
+			if (!st.isEmpty()) {
+				map.merge(BuiltInRegistries.ITEM.getKey(st.getItem()).toString(), st.getCount(), Integer::sum);
+			}
+		}
+		return map;
+	}
+
+	private static void addContainerToMultiset(Map<String, Integer> map, Container container, int start, int end) {
+		for (int i = start; i < end; i++) {
+			ItemStack st = container.getItem(i);
+			if (!st.isEmpty()) {
+				map.merge(BuiltInRegistries.ITEM.getKey(st.getItem()).toString(), st.getCount(), Integer::sum);
+			}
+		}
+	}
+
+	private static int countItem(Container container, int start, int end, Item target) {
+		int total = 0;
+		for (int i = start; i < end; i++) {
+			ItemStack st = container.getItem(i);
+			if (st.is(target)) {
+				total += st.getCount();
+			}
+		}
+		return total;
 	}
 
 	/**
