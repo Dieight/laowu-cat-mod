@@ -16,6 +16,7 @@ import com.laowu.expedition.ExpeditionLootGenerator;
 import com.laowu.expedition.ExpeditionTerrain;
 import com.laowu.expedition.FoodBonusRegistry;
 import com.laowu.expedition.FoodEffect;
+import com.laowu.item.ElderWhisperItem;
 import com.laowu.nest.CatNestBlock;
 import com.laowu.nest.CatNestBlockEntity;
 import com.laowu.nest.CatNestMenu;
@@ -615,10 +616,21 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 		BlockPos uBoard = base.offset(0, 1, 2);
 
 		// -------------------- R1: Real GUI Unbind World-Renderer Sync --------------------
+		// Strictly isolate Round-2 regressions from all showcase cats spawned in Scenes 01..09
+		// so vanilla FollowOwnerGoal can never teleport earlier tamed cats into R1/R2/R3 arenas.
 		singleplayer.getServer().runCommand("difficulty peaceful");
 		singleplayer.getServer().runOnServer(server -> {
 			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
 			ServerLevel level = (ServerLevel) player.level();
+			List<Cat> leftoverCats = new java.util.ArrayList<>();
+			for (Entity e : level.getAllEntities()) {
+				if (e instanceof Cat c) {
+					leftoverCats.add(c);
+				}
+			}
+			for (Cat c : leftoverCats) {
+				c.discard();
+			}
 			for (int dx = -8; dx <= 8; dx++) {
 				for (int dz = -6; dz <= 10; dz++) {
 					level.setBlock(base.offset(dx, -1, dz), Blocks.SMOOTH_QUARTZ.defaultBlockState(), 3);
@@ -840,6 +852,16 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 		singleplayer.getServer().runOnServer(server -> {
 			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
 			ServerLevel level = (ServerLevel) player.level();
+			// Hard-clear any stray cats anywhere in the level before building the R3 3-cat arena
+			List<Cat> strayCats = new java.util.ArrayList<>();
+			for (Entity e : level.getAllEntities()) {
+				if (e instanceof Cat c) {
+					strayCats.add(c);
+				}
+			}
+			for (Cat c : strayCats) {
+				c.discard();
+			}
 			for (int dx = -8; dx <= 8; dx++) {
 				for (int dz = -4; dz <= 10; dz++) {
 					level.setBlock(duelBase.offset(dx, -1, dz), Blocks.SMOOTH_QUARTZ.defaultBlockState(), 3);
@@ -858,7 +880,7 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 
 			catA.setPos(duelBase.getX() + 1.0, duelBase.getY(), duelBase.getZ() + 4.0);
 			catB.setPos(duelBase.getX() + 1.8, duelBase.getY(), duelBase.getZ() + 4.2);
-			catC.setPos(duelBase.getX() + 5.0, duelBase.getY(), duelBase.getZ() + 6.0);
+			catC.setPos(duelBase.getX() + 6.0, duelBase.getY(), duelBase.getZ() + 7.5);
 			for (Cat c : new Cat[]{catA, catB, catC}) {
 				c.tame(player);
 				c.setOrderedToSit(false);
@@ -887,6 +909,30 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 		singleplayer.getServer().runOnServer(server -> {
 			dCats[0].setHealth(dCats[0].getMaxHealth());
 			dCats[1].setHealth(dCats[1].getMaxHealth() * 0.72F);
+
+			// Hard pre-invocation isolation assertion: verify Elder Whisper sees EXACTLY the 3 expected R3 cats
+			// and that A & B are strictly closer than bystander C before right-clicking!
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			AABB whisperBox = player.getBoundingBox().inflate(ElderWhisperItem.EFFECT_RADIUS, 6.0, ElderWhisperItem.EFFECT_RADIUS);
+			List<Cat> eligible = level.getEntitiesOfClass(Cat.class, whisperBox, cat ->
+				cat.isAlive() && !cat.isBaby() && !((LaowuCatAccess) cat).laowu$isDeparting()
+			);
+			Set<java.util.UUID> expectedIds = Set.of(dCats[0].getUUID(), dCats[1].getUUID(), dCats[2].getUUID());
+			Set<java.util.UUID> actualIds = new HashSet<>();
+			for (Cat c : eligible) {
+				actualIds.add(c.getUUID());
+			}
+			if (eligible.size() != 3 || !actualIds.equals(expectedIds)) {
+				throw new AssertionError("R3 pre-whisper isolation violated! Expected exactly 3 cats "
+					+ expectedIds + ", got " + eligible.size() + " (" + eligible.stream().map(c -> c.getName().getString()).toList() + ")");
+			}
+			double distA = player.distanceToSqr(dCats[0]);
+			double distB = player.distanceToSqr(dCats[1]);
+			double distC = player.distanceToSqr(dCats[2]);
+			if (!(distA < distC && distB < distC)) {
+				throw new AssertionError("R3 pre-whisper ordering violated! distA=" + distA + ", distB=" + distB + ", distC=" + distC);
+			}
 		});
 
 		// Trigger duel exclusively via real player right-click item path (zero forced targets/damage!)
