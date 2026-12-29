@@ -3,9 +3,9 @@ package com.laowu.cat;
 import net.minecraft.util.RandomSource;
 
 /**
- * Synchronized expressive feline action states rendered by {@code AdultFelineModelMixin}.
- * IDs 0..5 preserve v1.0.0 compatibility; IDs 6..13 power v2.0.0 duels, chew-gum, multi-style entries,
- * confused head-tilt, tucked-tail retreat, and cozy Cat Nest resting.
+ * Synchronized expressive feline action states rendered by our independent hierarchical adult & baby rigs.
+ * IDs 0..5 preserve v1.0.0 compatibility; IDs 6..13 power v1.1.0; IDs 14..15 add v1.2.0 extended standoff
+ * (tilted head + averted sidelong gaze + long yowl) and player-carried struggling pose.
  */
 public enum LaowuActionState {
 	IDLE(0, 0),
@@ -15,13 +15,15 @@ public enum LaowuActionState {
 	SWIPE_RIGHT(4, 10),
 	DEPARTING(5, 40),
 	CONFUSED(6, 60),
-	CHEW_GUM(7, 34),
+	CHEW_GUM(7, 42),
 	ENTRY_CRAB_HOP(8, 22),
 	ENTRY_SPRING_VAULT(9, 20),
 	ENTRY_LOW_DASH(10, 18),
 	ENTRY_REAR_STRUT(11, 24),
-	FLEE(12, 40),
-	NEST_REST(13, 80);
+	FLEE(12, 44),
+	NEST_REST(13, 80),
+	STANDOFF(14, 110),
+	CARRIED(15, 40);
 
 	private static final LaowuActionState[] DUEL_ENTRIES = new LaowuActionState[]{
 		ENTRY_CRAB_HOP,
@@ -58,7 +60,7 @@ public enum LaowuActionState {
 	}
 
 	public boolean isAggressiveStance() {
-		return this == HISS || this == CHEW_GUM || isCombatAction();
+		return this == HISS || this == CHEW_GUM || this == STANDOFF || isCombatAction();
 	}
 
 	public static LaowuActionState randomDuelEntry(RandomSource random) {

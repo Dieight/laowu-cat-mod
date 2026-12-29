@@ -34,7 +34,7 @@ public final class LaowuRetreatGoal extends Goal {
 
 	@Override
 	public boolean canUse() {
-		return !access.laowu$isDeparting() && access.laowu$getRetreatTicks() > 0;
+		return !cat.isPassenger() && !access.laowu$isCarried() && !access.laowu$isDeparting() && access.laowu$getRetreatTicks() > 0;
 	}
 
 	@Override
@@ -65,10 +65,10 @@ public final class LaowuRetreatGoal extends Goal {
 		LivingEntity threat = access.laowu$getRetreatThreat();
 		BlockPos nest = access.laowu$getBoundNestPos();
 
-		// Prefer bolting straight back to our OWN bound Cat Nest if it puts distance between us and the threat
+		// Prefer bolting straight back to our OWN bound Cat Nest (adult or shared kitten nest!) if it puts distance between us and the threat
 		boolean ownsNest = nest != null && cat.level().isLoaded(nest)
 			&& cat.level().getBlockEntity(nest) instanceof CatNestBlockEntity nestBe
-			&& cat.getUUID().equals(nestBe.getBoundCatUuid());
+			&& nestBe.ownsCatOrKitten(cat);
 		if (ownsNest && (threat == null || nest.distToCenterSqr(threat.position()) > 9.0)) {
 			cat.getNavigation().moveTo(nest.getX() + 0.5, nest.getY() + 0.2, nest.getZ() + 0.5, 1.45);
 			return;

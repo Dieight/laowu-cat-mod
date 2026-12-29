@@ -77,9 +77,25 @@ public final class LaowuCommands {
 					ctx.getSource().sendSuccess(() -> Component.literal("老吴开始嚼口香糖对峙啦喵！"), false);
 					return 1;
 				}))
+				.then(Commands.literal("standoff").executes(ctx -> {
+					ServerPlayer player = ctx.getSource().getPlayerOrException();
+					List<Cat> cats = findNearestAdultCats(player, 14.0);
+					if (cats.size() < 2) {
+						ctx.getSource().sendFailure(Component.literal("附近 14 格内至少需要 2 只成年猫才能开启对峙前摇喵。"));
+						return 0;
+					}
+					Cat a = cats.get(0);
+					Cat b = cats.get(1);
+					a.setOrderedToSit(false);
+					b.setOrderedToSit(false);
+					((LaowuCatAccess) a).laowu$startCatDuel(b, true, 110);
+					((LaowuCatAccess) b).laowu$startCatDuel(a, true, 110);
+					ctx.getSource().sendSuccess(() -> Component.literal("两只基米开始歪头斜眼吴叫对峙前摇啦喵！"), false);
+					return 1;
+				}))
 				.then(Commands.literal("duel").executes(ctx -> {
 					ServerPlayer player = ctx.getSource().getPlayerOrException();
-					List<Cat> cats = findNearestCats(player, 14.0);
+					List<Cat> cats = findNearestAdultCats(player, 14.0);
 					if (cats.size() < 2) {
 						ctx.getSource().sendFailure(Component.literal("附近 14 格内至少需要 2 只猫才能开启基米斗喵。"));
 						return 0;
@@ -111,11 +127,13 @@ public final class LaowuCommands {
 	}
 
 	private static Cat findNearestCat(ServerPlayer player, double radius) {
-		List<Cat> cats = findNearestCats(player, radius);
+		AABB box = player.getBoundingBox().inflate(radius);
+		List<Cat> cats = player.level().getEntitiesOfClass(Cat.class, box, Cat::isAlive);
+		cats.sort(Comparator.comparingDouble(player::distanceToSqr));
 		return cats.isEmpty() ? null : cats.getFirst();
 	}
 
-	private static List<Cat> findNearestCats(ServerPlayer player, double radius) {
+	private static List<Cat> findNearestAdultCats(ServerPlayer player, double radius) {
 		AABB box = player.getBoundingBox().inflate(radius);
 		List<Cat> cats = player.level().getEntitiesOfClass(Cat.class, box, c -> c.isAlive() && !c.isBaby());
 		cats.sort(Comparator.comparingDouble(player::distanceToSqr));

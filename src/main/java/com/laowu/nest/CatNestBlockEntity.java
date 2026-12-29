@@ -95,11 +95,13 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 	private CompoundTag storedCatNbt;
 	private String lastDiarySummary = "";
 
-	// Persistent Cat <-> Nest binding (v1.1.0)
+	// Persistent Cat <-> Nest binding (v1.1.0 adult 1-to-1 + v1.2.0 multi-kitten shared nest up to 4 kittens!)
+	public static final int MAX_BOUND_KITTENS = 4;
 	@Nullable
 	private UUID boundCatUuid;
 	private String boundCatName = "";
 	private int boundCatLaowu = 50;
+	private final List<UUID> boundKittenUuids = new ArrayList<>();
 
 	// Cached nearby candidate cat info for GUI display when idle
 	@Nullable
@@ -121,8 +123,8 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			nest.setChanged();
 		}
 
-		// Nest-side bidirectional binding self-healing: if bound cat died or moved to a different nest while
-		// this nest's chunk was unloaded, cleanly drop the stale binding without touching food or loot.
+		// Nest-side bidirectional binding self-healing: if bound adult or kitten died, grew up, or moved to a
+		// different nest while this nest's chunk was unloaded, cleanly drop the stale binding without touching food or loot.
 		if (!nest.expeditionActive && !nest.awaitingDeparture && nest.boundCatUuid != null) {
 			Entity boundEntity = serverLevel.getEntity(nest.boundCatUuid);
 			if (boundEntity instanceof Cat loadedCat) {
@@ -134,6 +136,37 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 						nest.clearBindingRecordOnly(nest.boundCatUuid);
 					}
 				}
+			}
+		}
+		if (!nest.boundKittenUuids.isEmpty()) {
+			Iterator<UUID> kitIt = nest.boundKittenUuids.iterator();
+			boolean changedKittens = false;
+			while (kitIt.hasNext()) {
+				UUID kitId = kitIt.next();
+				Entity e = serverLevel.getEntity(kitId);
+				if (e instanceof Cat kitten) {
+					BlockPos claim = ((LaowuCatAccess) kitten).laowu$getBoundNestPos();
+					if (!kitten.isAlive() || claim == null || !nest.worldPosition.equals(claim)) {
+						kitIt.remove();
+						changedKittens = true;
+					} else if (!kitten.isBaby()) {
+						// Kitten grew up into an adult: promote to adult slot if empty, otherwise cleanly release
+						kitIt.remove();
+						changedKittens = true;
+						if (nest.boundCatUuid == null && !nest.expeditionActive && !nest.awaitingDeparture) {
+							nest.boundCatUuid = kitten.getUUID();
+							nest.boundCatName = kitten.hasCustomName() ? kitten.getCustomName().getString()
+								: Component.translatable("laowu.default_cat_name").getString();
+							nest.boundCatLaowu = ((LaowuCatAccess) kitten).laowu$getLaowuValue();
+						} else {
+							((LaowuCatAccess) kitten).laowu$setBoundNestPos(null);
+							((LaowuCatAccess) kitten).laowu$setRestingInNest(false);
+						}
+					}
+				}
+			}
+			if (changedKittens) {
+				nest.setChanged();
 			}
 		}
 
@@ -592,6 +625,12 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 
 	/** Returns true if {@code cat} may safely be bound to this nest without disrupting an active expedition. */
 	public boolean canBindCat(Cat cat) {
+		if (cat.isBaby()) {
+			if (this.expeditionActive || this.awaitingDeparture) {
+				return false;
+			}
+			return this.boundKittenUuids.contains(cat.getUUID()) || this.boundKittenUuids.size() < MAX_BOUND_KITTENS;
+		}
 		if ((this.expeditionActive || this.awaitingDeparture)
 			&& (this.boundCatUuid == null || !this.boundCatUuid.equals(cat.getUUID()))) {
 			return false;
@@ -611,19 +650,36 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 	}
 
 	/**
-	 * Establishes a strict 1-to-1 bidirectional binding between {@code cat} and this nest:
-	 * - Refuses if either this nest or the cat's old nest is actively away/departing for another expedition.
-	 * - Displaces this nest's previous bound cat (immediately if loaded; via cat-tick self-healing if unloaded).
-	 * - Clears {@code cat}'s previous nest binding (immediately if loaded; via nest-tick self-healing if unloaded).
+	 * Establishes bidirectional binding between {@code cat} and this nest:
+	 * - Baby kittens: up to {@link #MAX_BOUND_KITTENS} kittens can happily share ONE Cat Nest together
+	 *   without displacing the adult cat or sibling kittens!
+	 * - Adult cats: strict 1-to-1 bidirectional binding (refuses busy nests, displaces previous adult,
+	 *   and clears previous nest without leaking food or loot).
 	 */
 	public boolean bindCat(Cat cat) {
 		if (!canBindCat(cat)) {
 			return false;
 		}
 		UUID newUuid = cat.getUUID();
+		if (cat.isBaby()) {
+			if (this.level instanceof ServerLevel serverLevel) {
+				BlockPos prev = ((LaowuCatAccess) cat).laowu$getBoundNestPos();
+				if (prev != null && !prev.equals(this.worldPosition) && serverLevel.isLoaded(prev)
+					&& serverLevel.getBlockEntity(prev) instanceof CatNestBlockEntity otherNest) {
+					otherNest.removeKittenRecordOnly(newUuid);
+				}
+			}
+			if (!this.boundKittenUuids.contains(newUuid)) {
+				this.boundKittenUuids.add(newUuid);
+			}
+			((LaowuCatAccess) cat).laowu$setBoundNestPos(this.worldPosition);
+			setChanged();
+			return true;
+		}
+
 		UUID oldUuid = this.boundCatUuid;
 
-		// 1) Displace any previous cat bound to THIS nest so two cats never claim the same nest
+		// 1) Displace any previous adult cat bound to THIS nest so two adults never claim the same nest
 		if (oldUuid != null && !oldUuid.equals(newUuid)) {
 			if (this.level instanceof ServerLevel serverLevel) {
 				Entity oldEntity = serverLevel.getEntity(oldUuid);
@@ -641,7 +697,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			}
 		}
 
-		// 2) Unlink this cat from any DIFFERENT old nest it previously belonged to (never leaking food/loot)
+		// 2) Unlink this adult cat from any DIFFERENT old nest it previously belonged to (never leaking food/loot)
 		if (this.level instanceof ServerLevel serverLevel) {
 			BlockPos prev = ((LaowuCatAccess) cat).laowu$getBoundNestPos();
 			if (prev != null && !prev.equals(this.worldPosition) && serverLevel.isLoaded(prev)
@@ -651,7 +707,8 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			}
 		}
 
-		// 3) Write symmetric new 1-to-1 binding
+		// 3) Write symmetric new 1-to-1 adult binding
+		this.boundKittenUuids.remove(newUuid);
 		((LaowuCatAccess) cat).laowu$setBoundNestPos(this.worldPosition);
 		this.boundCatUuid = newUuid;
 		this.boundCatName = cat.hasCustomName() ? cat.getCustomName().getString() : Component.translatable("laowu.default_cat_name").getString();
@@ -659,6 +716,27 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		rememberCandidateCat(cat);
 		setChanged();
 		return true;
+	}
+
+	private void removeKittenRecordOnly(UUID kittenUuid) {
+		if (this.boundKittenUuids.remove(kittenUuid)) {
+			setChanged();
+		}
+	}
+
+	public boolean ownsCatOrKitten(Cat cat) {
+		if (cat.isBaby()) {
+			return this.boundKittenUuids.contains(cat.getUUID());
+		}
+		return cat.getUUID().equals(this.boundCatUuid);
+	}
+
+	public int getKittenNestSlotIndex(UUID kittenUuid) {
+		return this.boundKittenUuids.indexOf(kittenUuid);
+	}
+
+	public List<UUID> getBoundKittenUuids() {
+		return java.util.Collections.unmodifiableList(this.boundKittenUuids);
 	}
 
 	private void clearBindingRecordOnly(UUID expectedCatUuid) {
@@ -674,11 +752,20 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 	}
 
 	public void unbindCat() {
-		if (this.level instanceof ServerLevel serverLevel && this.boundCatUuid != null) {
-			Entity entity = serverLevel.getEntity(this.boundCatUuid);
-			if (entity instanceof Cat cat && this.worldPosition.equals(((LaowuCatAccess) cat).laowu$getBoundNestPos())) {
-				((LaowuCatAccess) cat).laowu$setBoundNestPos(null);
-				((LaowuCatAccess) cat).laowu$setRestingInNest(false);
+		if (this.level instanceof ServerLevel serverLevel) {
+			if (this.boundCatUuid != null) {
+				Entity entity = serverLevel.getEntity(this.boundCatUuid);
+				if (entity instanceof Cat cat && this.worldPosition.equals(((LaowuCatAccess) cat).laowu$getBoundNestPos())) {
+					((LaowuCatAccess) cat).laowu$setBoundNestPos(null);
+					((LaowuCatAccess) cat).laowu$setRestingInNest(false);
+				}
+			}
+			for (UUID kitId : this.boundKittenUuids) {
+				Entity entity = serverLevel.getEntity(kitId);
+				if (entity instanceof Cat kitten && this.worldPosition.equals(((LaowuCatAccess) kitten).laowu$getBoundNestPos())) {
+					((LaowuCatAccess) kitten).laowu$setBoundNestPos(null);
+					((LaowuCatAccess) kitten).laowu$setRestingInNest(false);
+				}
 			}
 		}
 		if (this.boundCatUuid != null && this.boundCatUuid.equals(this.candidateCatUuid)) {
@@ -687,6 +774,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		}
 		this.boundCatUuid = null;
 		this.boundCatName = "";
+		this.boundKittenUuids.clear();
 		setChanged();
 	}
 
@@ -977,6 +1065,10 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			output.putString("BoundCatName", this.boundCatName == null ? "" : this.boundCatName);
 			output.putInt("BoundCatLaowu", this.boundCatLaowu);
 		}
+		output.putInt("BoundKittenCount", this.boundKittenUuids.size());
+		for (int i = 0; i < this.boundKittenUuids.size(); i++) {
+			output.putString("BoundKitten" + i, this.boundKittenUuids.get(i).toString());
+		}
 		if (this.storedCatNbt != null) {
 			output.store("StoredCatNbt", CompoundTag.CODEC, this.storedCatNbt);
 		}
@@ -1019,6 +1111,14 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		this.boundCatUuid = parseUuid(input.getStringOr("BoundCatUuid", ""));
 		this.boundCatName = input.getStringOr("BoundCatName", "");
 		this.boundCatLaowu = input.getIntOr("BoundCatLaowu", 50);
+		this.boundKittenUuids.clear();
+		int kitCount = Math.min(MAX_BOUND_KITTENS, Math.max(0, input.getIntOr("BoundKittenCount", 0)));
+		for (int i = 0; i < kitCount; i++) {
+			UUID kid = parseUuid(input.getStringOr("BoundKitten" + i, ""));
+			if (kid != null && !this.boundKittenUuids.contains(kid)) {
+				this.boundKittenUuids.add(kid);
+			}
+		}
 		this.storedCatNbt = input.read("StoredCatNbt", CompoundTag.CODEC).orElse(null);
 
 		this.pendingLoot.clear();

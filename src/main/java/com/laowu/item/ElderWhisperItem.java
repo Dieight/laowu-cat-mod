@@ -3,6 +3,7 @@ package com.laowu.item;
 import com.laowu.LaowuAdvancements;
 import com.laowu.LaowuSounds;
 import com.laowu.cat.LaowuCatAccess;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import net.minecraft.ChatFormatting;
@@ -22,9 +23,9 @@ import net.minecraft.world.phys.AABB;
 /**
  * 「古神的低语」(Elder Whisper):
  * Plays iconic multi-variant "老吴~" calls when used:
- * - If 1 adult cat is nearby: triggers head-tilted CONFUSED state looking for the mysterious voice.
- * - If 2+ adult cats are nearby: pairs them into immediate high-energy Laowu Cat Duels (基米斗)
- *   with dramatic fast-jump entry animations!
+ * - If 1 adult cat (or only baby kittens) is nearby: triggers head-tilted CONFUSED state looking for the voice.
+ * - If 2+ adult cats are nearby: pairs them into extended-standoff Laowu Cat Duels (基米斗)
+ *   with averted sidelong glares, long alternating "老吴~~~" yowls, chew-gum, and dramatic jump entries!
  */
 public final class ElderWhisperItem extends Item {
 	public static final double EFFECT_RADIUS = 16.0;
@@ -43,8 +44,7 @@ public final class ElderWhisperItem extends Item {
 			return InteractionResult.PASS;
 		}
 
-		// Broadcast the mysterious "老吴~" whisper sound & eerie echo particles
-		float pitch = 0.94F + level.getRandom().nextFloat() * 0.14F;
+		float pitch = 0.94F + level.getRandom().nextFloat() * 0.12F;
 		serverLevel.playSound(null, player.blockPosition(), LaowuSounds.ELDER_WHISPER, SoundSource.PLAYERS, 1.15F, pitch);
 		serverLevel.sendParticles(ParticleTypes.SOUL,
 			player.getX(), player.getEyeY() - 0.1, player.getZ(),
@@ -54,44 +54,65 @@ public final class ElderWhisperItem extends Item {
 			5, 0.40, 0.20, 0.40, 0.02);
 
 		AABB area = player.getBoundingBox().inflate(EFFECT_RADIUS, 6.0, EFFECT_RADIUS);
-		List<Cat> cats = serverLevel.getEntitiesOfClass(Cat.class, area, cat ->
-			cat.isAlive() && !cat.isBaby() && !((LaowuCatAccess) cat).laowu$isDeparting()
+		List<Cat> allCats = serverLevel.getEntitiesOfClass(Cat.class, area, cat ->
+			cat.isAlive() && !cat.isPassenger() && !((LaowuCatAccess) cat).laowu$isDeparting()
 		);
-		cats.sort(Comparator.comparingDouble(player::distanceToSqr));
+		allCats.sort(Comparator.comparingDouble(player::distanceToSqr));
 
-		if (cats.isEmpty()) {
+		List<Cat> adults = new ArrayList<>();
+		List<Cat> kittens = new ArrayList<>();
+		for (Cat c : allCats) {
+			if (c.isBaby()) {
+				kittens.add(c);
+			} else {
+				adults.add(c);
+			}
+		}
+
+		// Baby kittens always tilt their little heads in adorable confusion!
+		for (Cat k : kittens) {
+			k.setOrderedToSit(false);
+			k.setInSittingPose(false);
+			((LaowuCatAccess) k).laowu$triggerConfused(player, 64);
+		}
+
+		if (adults.isEmpty() && kittens.isEmpty()) {
 			player.sendOverlayMessage(Component.translatable("laowu.whisper.none").withStyle(ChatFormatting.GRAY));
-		} else if (cats.size() == 1) {
-			Cat lone = cats.getFirst();
+		} else if (adults.size() == 1) {
+			Cat lone = adults.getFirst();
 			lone.setOrderedToSit(false);
 			lone.setInSittingPose(false);
 			((LaowuCatAccess) lone).laowu$triggerConfused(player, 64);
 			Component name = lone.hasCustomName() ? lone.getCustomName() : Component.translatable("laowu.default_cat_name");
 			player.sendOverlayMessage(Component.translatable("laowu.whisper.single", name).withStyle(ChatFormatting.AQUA));
-		} else {
+		} else if (adults.size() >= 2) {
 			int pairs = 0;
-			for (int i = 0; i + 1 < cats.size(); i += 2) {
-				Cat a = cats.get(i);
-				Cat b = cats.get(i + 1);
-				startPairDuel(a, b);
+			int standoff = 92 + level.getRandom().nextInt(26);
+			for (int i = 0; i + 1 < adults.size(); i += 2) {
+				Cat a = adults.get(i);
+				Cat b = adults.get(i + 1);
+				startPairDuel(a, b, standoff);
 				pairs++;
 			}
-			// If an odd cat is left watching on the sidelines, make it tilt its head in confusion!
-			if (cats.size() % 2 == 1) {
-				Cat bystander = cats.getLast();
-				((LaowuCatAccess) bystander).laowu$triggerConfused(player, 60);
+			if (adults.size() % 2 == 1) {
+				Cat bystander = adults.getLast();
+				((LaowuCatAccess) bystander).laowu$triggerConfused(player, 64);
 			}
 			if (player instanceof net.minecraft.server.level.ServerPlayer sp) {
 				LaowuAdvancements.grant(sp, "cat_duel");
 			}
 			player.sendOverlayMessage(Component.translatable("laowu.whisper.duel", pairs).withStyle(ChatFormatting.GOLD));
+		} else {
+			Cat firstKit = kittens.getFirst();
+			Component name = firstKit.hasCustomName() ? firstKit.getCustomName() : Component.translatable("laowu.default_cat_name");
+			player.sendOverlayMessage(Component.translatable("laowu.whisper.single", name).withStyle(ChatFormatting.AQUA));
 		}
 
 		player.getCooldowns().addCooldown(stack, 40);
 		return InteractionResult.CONSUME;
 	}
 
-	private static void startPairDuel(Cat a, Cat b) {
+	private static void startPairDuel(Cat a, Cat b, int standoffTicks) {
 		a.setOrderedToSit(false);
 		a.setInSittingPose(false);
 		b.setOrderedToSit(false);
@@ -101,7 +122,7 @@ public final class ElderWhisperItem extends Item {
 		LaowuCatAccess accB = (LaowuCatAccess) b;
 		accA.laowu$setRestingInNest(false);
 		accB.laowu$setRestingInNest(false);
-		accA.laowu$startCatDuel(b, true);
-		accB.laowu$startCatDuel(a, true);
+		accA.laowu$startCatDuel(b, true, standoffTicks);
+		accB.laowu$startCatDuel(a, true, standoffTicks);
 	}
 }

@@ -4,14 +4,18 @@
     "sounds": [
       "laowu:entity/laowu/cat_hiss_1",
       "laowu:entity/laowu/cat_hiss_2",
-      "laowu:entity/laowu/cat_hiss_3"
+      "laowu:entity/laowu/cat_hiss_3",
+      "laowu:entity/laowu/cat_hiss_4",
+      "laowu:entity/laowu/cat_hiss_5",
+      "laowu:entity/laowu/cat_hiss_6"
     ]
   },
   "entity.laowu.growl": {
     "subtitle": "subtitles.laowu.entity.growl",
     "sounds": [
       "laowu:entity/laowu/cat_growl_1",
-      "laowu:entity/laowu/cat_growl_2"
+      "laowu:entity/laowu/cat_growl_2",
+      "laowu:entity/laowu/cat_growl_3"
     ]
   },
   "entity.laowu.swipe": {
@@ -45,14 +49,18 @@
     "sounds": [
       "laowu:item/elder_whisper_1",
       "laowu:item/elder_whisper_2",
-      "laowu:item/elder_whisper_3"
+      "laowu:item/elder_whisper_3",
+      "laowu:item/elder_whisper_4",
+      "laowu:item/elder_whisper_5",
+      "laowu:item/elder_whisper_6"
     ]
   },
   "entity.laowu.confused": {
     "subtitle": "subtitles.laowu.entity.confused",
     "sounds": [
       "laowu:entity/laowu/cat_confused_1",
-      "laowu:entity/laowu/cat_confused_2"
+      "laowu:entity/laowu/cat_confused_2",
+      "laowu:entity/laowu/cat_confused_3"
     ]
   },
   "entity.laowu.chew": {
@@ -67,7 +75,9 @@
     "sounds": [
       "laowu:entity/laowu/cat_duel_yowl_1",
       "laowu:entity/laowu/cat_duel_yowl_2",
-      "laowu:entity/laowu/cat_duel_yowl_3"
+      "laowu:entity/laowu/cat_duel_yowl_3",
+      "laowu:entity/laowu/cat_duel_yowl_4",
+      "laowu:entity/laowu/cat_duel_yowl_5"
     ]
   },
   "entity.laowu.rest_purr": {
@@ -75,6 +85,22 @@
     "sounds": [
       "laowu:entity/laowu/cat_rest_purr_1",
       "laowu:entity/laowu/cat_rest_purr_2"
+    ]
+  },
+  "entity.laowu.aggrieved": {
+    "subtitle": "subtitles.laowu.entity.aggrieved",
+    "sounds": [
+      "laowu:entity/laowu/cat_aggrieved_1",
+      "laowu:entity/laowu/cat_aggrieved_2",
+      "laowu:entity/laowu/cat_aggrieved_3"
+    ]
+  },
+  "entity.laowu.cute": {
+    "subtitle": "subtitles.laowu.entity.cute",
+    "sounds": [
+      "laowu:entity/laowu/cat_cute_1",
+      "laowu:entity/laowu/cat_cute_2",
+      "laowu:entity/laowu/cat_cute_3"
     ]
   }
 }

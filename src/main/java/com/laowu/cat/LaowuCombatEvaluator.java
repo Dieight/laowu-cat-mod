@@ -1,12 +1,14 @@
 package com.laowu.cat;
 
 /**
- * Pure domain evaluator computing a cat's tactical advantage and behavior decision against
- * monsters or rival cats (基米斗), weighing:
+ * Pure domain evaluator computing a cat's tactical advantage, spontaneous duel probability,
+ * feral grab bite-back chance, and safe non-lethal duel floor, weighing:
  * 1) Vertical height advantage (selfY - targetY): high ground boosts boldness & attack priority
  * 2) Self & target health ratios: injured cats retreat safely rather than fighting to the death
  * 3) Hidden Laowu value (0..100): higher XM shifts courage, standoff provocation & aggression upward
- * 4) Domestication / home-turf factor: tamed cats near owner/nest fight more boldly; wild cats are warier
+ * 4) Feral vs Tamed & Owner relationship: untamed strays are fiercer; tamed cats are mellower
+ *    (with protective home-turf grit against monsters); same-owner cats rarely brawl spontaneously
+ *    while different-owner or wild cats duel much more readily!
  */
 public final class LaowuCombatEvaluator {
 	public enum TacticalDecision {
@@ -52,7 +54,7 @@ public final class LaowuCombatEvaluator {
 		float selfHpRatio = clamp01(ctx.selfHealth() / selfMax);
 		float targetHpRatio = clamp01(ctx.targetHealth() / targetMax);
 
-		// 1) High-ground advantage: being above the opponent gives significant feline confidence; looking up induces caution
+		// 1) High-ground advantage: standing higher grants strong feline tactical dominance
 		float heightDelta = (float) (ctx.selfY() - ctx.targetY());
 		float heightFactor = clamp(heightDelta * 0.14F, -0.28F, 0.32F);
 
@@ -71,13 +73,14 @@ public final class LaowuCombatEvaluator {
 			laowuFactor += clamp((laowu - oppLaowu) / 220.0F, -0.18F, 0.18F);
 		}
 
-		// 4) Tamed / home-turf factor
+		// 4) Feral vs Tamed factor:
+		//    - Wild/untamed cats are naturally spicier & more territorial when healthy and fierce
+		//    - Tamed cats are gentler by baseline, but still brave when defending owner/home turf!
 		float tameFactor;
 		if (ctx.selfTamed()) {
-			tameFactor = 0.08F + (ctx.nearHomeOrOwner() ? 0.12F : 0.0F);
+			tameFactor = ctx.nearHomeOrOwner() ? 0.10F : -0.04F;
 		} else {
-			// Feral cats are territorial when high-XM and healthy, but quick to bolt when low-XM or hurt
-			tameFactor = laowu >= 65 && selfHpRatio > 0.55F ? 0.04F : -0.12F;
+			tameFactor = (laowu >= 45 && selfHpRatio > 0.45F) ? 0.14F : -0.14F;
 		}
 
 		float total = clamp(heightFactor + healthFactor + laowuFactor + tameFactor, -1.0F, 1.0F);
@@ -98,6 +101,45 @@ public final class LaowuCombatEvaluator {
 		}
 
 		return new Assessment(total, heightFactor, healthFactor, laowuFactor, tameFactor, decision, mustYield);
+	}
+
+	/**
+	 * Spontaneous Cat Duel trigger probability based on owner relationship & temperament:
+	 * - Same-owner housemates: very rare (peaceful coexistence unless provoked by Elder Whisper / throw)
+	 * - Different-owner tamed cats: noticeably elevated turf standoff chance
+	 * - Untamed feral strays: highest spontaneous alley-duel probability!
+	 */
+	public static float spontaneousDuelChance(
+		boolean selfTamed, boolean oppTamed, boolean sameOwner, int selfLaowu, int oppLaowu
+	) {
+		int s = LaowuTemperament.clamp(selfLaowu);
+		int o = LaowuTemperament.clamp(oppLaowu);
+		float xmScale = ((s + o) / 200.0F);
+		if (selfTamed && oppTamed && sameOwner) {
+			// Housemates belonging to the same owner rarely fight spontaneously
+			return s >= 78 ? 0.05F : 0.015F;
+		}
+		if (!selfTamed || !oppTamed) {
+			// Feral/wild stray involved -> spicy turf wars!
+			return clamp(0.48F + xmScale * 0.26F, 0.35F, 0.78F);
+		}
+		// Two tamed cats from DIFFERENT owners -> lively rival-household duels
+		return clamp(0.36F + xmScale * 0.24F, 0.28F, 0.65F);
+	}
+
+	/**
+	 * Chance that grabbing an untamed high-XM healthy wild cat causes it to bite the grabber's hand!
+	 * Tamed cats or low-XM/weakened wild cats do not bite aggressively on grab.
+	 */
+	public static float feralGrabBiteChance(boolean tamed, int laowuValue, float healthRatio) {
+		if (tamed) {
+			return 0.0F;
+		}
+		int v = LaowuTemperament.clamp(laowuValue);
+		if (v < 55 || healthRatio < 0.50F) {
+			return 0.0F;
+		}
+		return clamp(0.35F + ((v - 55.0F) / 45.0F) * 0.50F, 0.35F, 0.85F);
 	}
 
 	/** Safe non-lethal damage cap for cat-vs-cat duels so cats submit & flee instead of dying. */

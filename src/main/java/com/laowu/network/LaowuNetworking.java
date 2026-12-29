@@ -3,6 +3,7 @@ package com.laowu.network;
 import com.laowu.LaowuMod;
 import com.laowu.board.DispatchBoardBlockEntity;
 import com.laowu.board.DispatchBoardSyncData;
+import com.laowu.cat.LaowuCarryHandler;
 import com.laowu.expedition.ExpeditionTerrain;
 import com.laowu.nest.CatNestBlockEntity;
 import com.laowu.nest.CatNestSyncData;
@@ -15,6 +16,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 
 public final class LaowuNetworking {
 	public static final int ACTION_DISPATCH = 0;
@@ -121,6 +123,29 @@ public final class LaowuNetworking {
 		}
 	}
 
+	public record ThrowCarriedCatPayload(boolean gentleDrop, int targetEntityId) implements CustomPacketPayload {
+		public static final Type<ThrowCarriedCatPayload> TYPE =
+			new Type<>(Identifier.fromNamespaceAndPath(LaowuMod.MOD_ID, "throw_carried_cat"));
+
+		public static final StreamCodec<RegistryFriendlyByteBuf, ThrowCarriedCatPayload> STREAM_CODEC = new StreamCodec<>() {
+			@Override
+			public ThrowCarriedCatPayload decode(RegistryFriendlyByteBuf buf) {
+				return new ThrowCarriedCatPayload(buf.readBoolean(), buf.readVarInt());
+			}
+
+			@Override
+			public void encode(RegistryFriendlyByteBuf buf, ThrowCarriedCatPayload payload) {
+				buf.writeBoolean(payload.gentleDrop);
+				buf.writeVarInt(payload.targetEntityId);
+			}
+		};
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+	}
+
 	private LaowuNetworking() {
 	}
 
@@ -129,6 +154,19 @@ public final class LaowuNetworking {
 		PayloadTypeRegistry.clientboundPlay().register(NestSyncPayload.TYPE, NestSyncPayload.STREAM_CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(BoardActionPayload.TYPE, BoardActionPayload.STREAM_CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(BoardSyncPayload.TYPE, BoardSyncPayload.STREAM_CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(ThrowCarriedCatPayload.TYPE, ThrowCarriedCatPayload.STREAM_CODEC);
+
+		ServerPlayNetworking.registerGlobalReceiver(ThrowCarriedCatPayload.TYPE, (payload, context) -> {
+			ServerPlayer player = context.player();
+			context.server().execute(() -> {
+				if (payload.gentleDrop()) {
+					LaowuCarryHandler.putDownGently(player, player.blockPosition().below());
+				} else {
+					Entity target = payload.targetEntityId() >= 0 ? player.level().getEntity(payload.targetEntityId()) : null;
+					LaowuCarryHandler.throwCarriedCat(player, target);
+				}
+			});
+		});
 
 		ServerPlayNetworking.registerGlobalReceiver(NestActionPayload.TYPE, (payload, context) -> {
 			ServerPlayer player = context.player();

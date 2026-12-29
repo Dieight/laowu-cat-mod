@@ -4,6 +4,7 @@ import com.laowu.LaowuBlocksAndItems;
 import com.laowu.LaowuMod;
 import com.laowu.board.DispatchBoardBlockEntity;
 import com.laowu.board.DispatchBoardMenu;
+import com.laowu.cat.LaowuCarryHandler;
 import com.laowu.client.gui.CatNestScreen;
 import com.laowu.client.gui.DispatchBoardScreen;
 import com.laowu.client.render.CatExpeditionPackLayer;
@@ -12,6 +13,7 @@ import com.laowu.client.render.DispatchBoardRenderer;
 import com.laowu.nest.CatNestMenu;
 import com.laowu.network.LaowuNetworking;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.LivingEntityRenderLayerRegistrationCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.ModelLayerRegistry;
@@ -24,8 +26,12 @@ import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.animal.feline.Cat;
+import net.minecraft.world.phys.HitResult;
 
 public final class LaowuClientMod implements ClientModInitializer {
+	private static boolean wasUseKeyDown = false;
+	private static int carryThrowDebounceTicks = 0;
 	@Override
 	public void onInitializeClient() {
 		// Register custom 3D cat expedition backpack model layer & attach render layer to vanilla CatRenderer
@@ -72,6 +78,32 @@ public final class LaowuClientMod implements ClientModInitializer {
 					menu.applySyncData(payload.data());
 				}
 			});
+		});
+
+		// Empty-hand right-click in open air while carrying a cat -> toss forward (or sneak to put down gently)!
+		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+			if (carryThrowDebounceTicks > 0) {
+				carryThrowDebounceTicks--;
+			}
+			boolean useDown = mc.options.keyUse.isDown();
+			boolean freshPress = useDown && !wasUseKeyDown;
+			wasUseKeyDown = useDown;
+
+			if (!freshPress || carryThrowDebounceTicks > 0 || mc.player == null || !mc.mouseHandler.isMouseGrabbed()) {
+				return;
+			}
+			if (LaowuCarryHandler.getCarriedCat(mc.player) == null) {
+				return;
+			}
+			if (!mc.player.getMainHandItem().isEmpty()) {
+				return;
+			}
+			if (mc.hitResult == null || mc.hitResult.getType() == HitResult.Type.MISS) {
+				if (ClientPlayNetworking.canSend(LaowuNetworking.ThrowCarriedCatPayload.TYPE)) {
+					ClientPlayNetworking.send(new LaowuNetworking.ThrowCarriedCatPayload(mc.player.isShiftKeyDown(), -1));
+					carryThrowDebounceTicks = 6;
+				}
+			}
 		});
 
 		LaowuMod.LOGGER.info("Laowu Cat Mod client initialized");

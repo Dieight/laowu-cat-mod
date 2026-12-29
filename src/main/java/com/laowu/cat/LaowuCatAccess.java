@@ -4,6 +4,7 @@ import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.feline.Cat;
+import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -47,7 +48,7 @@ public interface LaowuCatAccess {
 
 	void laowu$setHissCooldown(int ticks);
 
-	// === v2.0: Cat-vs-Cat Duels, Elder Whisper Confused, Tactical Retreat, Chew-Gum & Nest Resting ===
+	// === v1.1.0: Cat-vs-Cat Duels, Elder Whisper Confused, Tactical Retreat, Chew-Gum & Nest Resting ===
 
 	@Nullable
 	UUID laowu$getDuelOpponentUuid();
@@ -59,6 +60,8 @@ public interface LaowuCatAccess {
 	int laowu$getDuelCooldown();
 
 	void laowu$startCatDuel(Cat opponent, boolean provokedByWhisper);
+
+	void laowu$startCatDuel(Cat opponent, boolean provokedByWhisper, int standoffTicks);
 
 	void laowu$endCatDuel(boolean won);
 
@@ -83,4 +86,32 @@ public interface LaowuCatAccess {
 	boolean laowu$isRestingInNest();
 
 	void laowu$setRestingInNest(boolean resting);
+
+	// === v1.2.0: Extended Standoff, Grab/Throw Forced Single-Threaded Duel & Feral Grudge ===
+
+	int laowu$getStandoffTicks();
+
+	void laowu$setStandoffTicks(int ticks);
+
+	boolean laowu$isSingleThreadLocked();
+
+	void laowu$setSingleThreadLocked(boolean locked);
+
+	@Nullable
+	UUID laowu$getThrowerUuid();
+
+	int laowu$getThrownDuelTicks();
+
+	void laowu$launchForcedDuelThrow(Player thrower);
+
+	@Nullable
+	UUID laowu$getGrudgePlayerUuid();
+
+	void laowu$setGrudgePlayer(@Nullable UUID playerUuid, int ticks);
+
+	int laowu$getCarrierId();
+
+	void laowu$setCarrierId(int entityId);
+
+	boolean laowu$isCarried();
 }

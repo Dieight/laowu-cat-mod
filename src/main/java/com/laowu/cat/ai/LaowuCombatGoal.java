@@ -42,7 +42,7 @@ public final class LaowuCombatGoal extends Goal {
 
 	@Override
 	public boolean canUse() {
-		if (cat.isOrderedToSit() || cat.isSleeping() || access.laowu$isDeparting() || access.laowu$isInDuel()) {
+		if (cat.isPassenger() || access.laowu$isCarried() || cat.isOrderedToSit() || cat.isSleeping() || access.laowu$isDeparting() || access.laowu$isInDuel()) {
 			return false;
 		}
 		if (access.laowu$getRetreatTicks() > 0 || access.laowu$getActionState() == LaowuActionState.CONFUSED) {
@@ -54,12 +54,17 @@ public final class LaowuCombatGoal extends Goal {
 			cat.setTarget(null);
 			return false;
 		}
+		if (target != null && access.laowu$isSingleThreadLocked()
+			&& target.getUUID().equals(access.laowu$getThrowerUuid())) {
+			cat.setTarget(null);
+			return false;
+		}
 		return target != null && target.isAlive() && !target.isSpectator();
 	}
 
 	@Override
 	public boolean canContinueToUse() {
-		if (cat.isOrderedToSit() || access.laowu$isDeparting() || access.laowu$isInDuel() || access.laowu$getRetreatTicks() > 0) {
+		if (cat.isPassenger() || access.laowu$isCarried() || cat.isOrderedToSit() || access.laowu$isDeparting() || access.laowu$isInDuel() || access.laowu$getRetreatTicks() > 0) {
 			return false;
 		}
 		LivingEntity target = cat.getTarget();
@@ -68,6 +73,10 @@ public final class LaowuCombatGoal extends Goal {
 			return false;
 		}
 		if (target == null || !target.isAlive() || target.isSpectator()) {
+			return false;
+		}
+		if (access.laowu$isSingleThreadLocked() && target.getUUID().equals(access.laowu$getThrowerUuid())) {
+			cat.setTarget(null);
 			return false;
 		}
 		return cat.distanceToSqr(target) < 256.0;
@@ -111,7 +120,8 @@ public final class LaowuCombatGoal extends Goal {
 
 		// Tactical advantage check (height delta + HP + hidden Laowu + tamed/home)
 		LaowuCombatEvaluator.Assessment eval = LaowuDuelGoal.evaluateAgainst(cat, target, false);
-		if (eval.decision() == LaowuCombatEvaluator.TacticalDecision.RETREAT && cat.getHealth() <= cat.getMaxHealth() * 0.35F) {
+		float retreatHpRatio = access.laowu$isSingleThreadLocked() ? 0.25F : 0.35F;
+		if (eval.decision() == LaowuCombatEvaluator.TacticalDecision.RETREAT && cat.getHealth() <= cat.getMaxHealth() * retreatHpRatio) {
 			cat.setTarget(null);
 			access.laowu$triggerRetreat(target, 60);
 			return;

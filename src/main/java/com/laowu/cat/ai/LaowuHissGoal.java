@@ -17,8 +17,8 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 
 /**
- * Authentic feline hissing & intimidation AI driven by hidden Laowu value and height/tactical advantage.
- * Cats perched on higher ground hiss down more eagerly at monsters, strangers, and rival cats.
+ * Authentic feline hissing & intimidation AI for BOTH adult cats AND baby kittens (tamed & wild strays!).
+ * Wild untamed cats hiss boldly at approaching players & rivals; perched high-ground cats hiss down eagerly.
  */
 public final class LaowuHissGoal extends Goal {
 	private final Cat cat;
@@ -35,8 +35,8 @@ public final class LaowuHissGoal extends Goal {
 
 	@Override
 	public boolean canUse() {
-		if (cat.isSleeping() || cat.isLying() || access.laowu$isDeparting() || access.laowu$isInDuel()
-			|| access.laowu$isRestingInNest()) {
+		if (cat.isSleeping() || cat.isLying() || cat.isPassenger() || access.laowu$isCarried() || access.laowu$isDeparting()
+			|| access.laowu$isInDuel() || access.laowu$isRestingInNest()) {
 			return false;
 		}
 		if (access.laowu$getActionState() != LaowuActionState.IDLE || access.laowu$getRetreatTicks() > 0) {
@@ -61,13 +61,12 @@ public final class LaowuHissGoal extends Goal {
 
 		LaowuCombatEvaluator.Assessment eval = LaowuDuelGoal.evaluateAgainst(cat, found, found instanceof Cat);
 		double dist = cat.distanceTo(found);
-		// High-ground advantage makes the cat hiss sooner instead of only growling
 		double growlThreshold = eval.heightFactor() >= 0.14F ? range * 0.85 : range * 0.68;
-		if (dist > growlThreshold && laowu >= 55 && growlCooldown <= 0) {
+		if (dist > growlThreshold && laowu >= 52 && growlCooldown <= 0) {
 			cat.getLookControl().setLookAt(found, 30.0F, 30.0F);
 			if (cat.level() instanceof ServerLevel serverLevel) {
-				serverLevel.playSound(null, cat.blockPosition(), LaowuSounds.CAT_GROWL, SoundSource.NEUTRAL,
-					0.85F, 0.92F + cat.getRandom().nextFloat() * 0.16F);
+				float pitch = (cat.isBaby() ? 1.30F : 0.94F) + cat.getRandom().nextFloat() * 0.14F;
+				serverLevel.playSound(null, cat.blockPosition(), LaowuSounds.CAT_GROWL, SoundSource.NEUTRAL, 0.88F, pitch);
 			}
 			growlCooldown = 70;
 			return false;
@@ -86,7 +85,7 @@ public final class LaowuHissGoal extends Goal {
 
 	@Override
 	public boolean canContinueToUse() {
-		return stayTicks > 0 && threat != null && threat.isAlive() && !access.laowu$isDeparting();
+		return stayTicks > 0 && threat != null && threat.isAlive() && !cat.isPassenger() && !access.laowu$isCarried() && !access.laowu$isDeparting();
 	}
 
 	@Override
@@ -116,16 +115,20 @@ public final class LaowuHissGoal extends Goal {
 			boolean hostile = candidate instanceof Enemy;
 			boolean rivalCat = false;
 			boolean strangerPlayer = false;
-			if (!hostile && candidate instanceof Cat otherCat && !otherCat.isBaby()) {
-				// Hiss at rival cats when high-XM or enjoying high-ground superiority
-				if (laowu >= 60 || (cat.getY() - otherCat.getY() >= 0.8 && laowu >= 40)) {
+			if (!hostile && candidate instanceof Cat otherCat) {
+				// Both wild strays and spicy cats hiss at rival cats!
+				if (laowu >= 58 || !cat.isTame() || (cat.getY() - otherCat.getY() >= 0.8 && laowu >= 40)) {
 					if (cat.distanceToSqr(otherCat) <= 20.25) {
 						rivalCat = true;
 					}
 				}
-			} else if (!hostile && candidate instanceof Player player && !player.isCreative() && !player.isSpectator()) {
+			} else if (!hostile && candidate instanceof Player player && !player.isSpectator()) {
 				boolean isOwner = cat.isTame() && cat.isOwnedBy(player);
-				if (!isOwner && LaowuTemperament.hissesAtStrangers(laowu) && cat.distanceToSqr(player) <= 10.24) {
+				// Wild cats hiss boldly at approaching players (even in Creative when testing!),
+				// while tamed cats only hiss at non-owner strangers if high XM!
+				if (!cat.isTame() && laowu >= 45 && cat.distanceToSqr(player) <= 25.0) {
+					strangerPlayer = true;
+				} else if (!isOwner && !player.isCreative() && LaowuTemperament.hissesAtStrangers(laowu) && cat.distanceToSqr(player) <= 10.24) {
 					strangerPlayer = true;
 				}
 			}

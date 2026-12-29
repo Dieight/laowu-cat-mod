@@ -30,7 +30,8 @@ public final class LaowuConfusedGoal extends Goal {
 
 	@Override
 	public boolean canUse() {
-		return !access.laowu$isDeparting()
+		return !access.laowu$isCarried()
+			&& !access.laowu$isDeparting()
 			&& access.laowu$getActionState() == LaowuActionState.CONFUSED
 			&& access.laowu$getActionTicks() > 0;
 	}

@@ -3,6 +3,7 @@ package com.laowu.mixin;
 import com.laowu.LaowuAdvancements;
 import com.laowu.LaowuSounds;
 import com.laowu.cat.LaowuActionState;
+import com.laowu.cat.LaowuCarryHandler;
 import com.laowu.cat.LaowuCatAccess;
 import com.laowu.cat.LaowuTemperament;
 import com.laowu.cat.ai.LaowuCombatGoal;
@@ -15,29 +16,37 @@ import com.laowu.cat.ai.LaowuRetreatGoal;
 import com.laowu.cat.ai.LaowuTerritorialTargetGoal;
 import com.laowu.expedition.FoodBonusRegistry;
 import com.laowu.nest.CatNestBlockEntity;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.goal.AvoidEntityGoal;
 import net.minecraft.world.entity.ai.goal.target.HurtByTargetGoal;
 import net.minecraft.world.entity.ai.goal.target.OwnerHurtByTargetGoal;
 import net.minecraft.world.entity.ai.goal.target.OwnerHurtTargetGoal;
 import net.minecraft.world.entity.animal.feline.Cat;
+import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -66,9 +75,15 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	private static final EntityDataAccessor<Integer> LAOWU_ACTION_DURATION = SynchedEntityData.defineId(Cat.class, EntityDataSerializers.INT);
 	@Unique
 	private static final EntityDataAccessor<Boolean> LAOWU_WEARING_PACK = SynchedEntityData.defineId(Cat.class, EntityDataSerializers.BOOLEAN);
+	@Unique
+	private static final EntityDataAccessor<Integer> LAOWU_CARRIER_ID = SynchedEntityData.defineId(Cat.class, EntityDataSerializers.INT);
 
 	@Unique
 	private boolean laowu$initialized;
+	@Unique
+	private boolean laowu$tameSoftened;
+	@Unique
+	private boolean laowu$wasUntamed;
 	@Unique
 	private int laowu$hissCooldown;
 	@Unique
@@ -79,7 +94,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	@Unique
 	private long laowu$lastPokeTick;
 
-	// v2.0 runtime combat/duel/whisper/rest state
+	// v1.1.0 + v1.2.0 runtime combat / standoff duel / whisper / rest / carry-throw state
 	@Unique
 	@Nullable
 	private UUID laowu$duelOpponentUuid;
@@ -87,6 +102,8 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	private int laowu$duelTicksRemaining;
 	@Unique
 	private int laowu$duelCooldown;
+	@Unique
+	private int laowu$standoffTicks;
 	@Unique
 	@Nullable
 	private LivingEntity laowu$confusedFocus;
@@ -100,6 +117,22 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	@Unique
 	private boolean laowu$restingInNest;
 
+	// v1.2.0 grab / feral bite-back / forced single-threaded throw state
+	@Unique
+	private int laowu$thrownDuelTicks;
+	@Unique
+	@Nullable
+	private UUID laowu$throwerUuid;
+	@Unique
+	private boolean laowu$singleThreadLocked;
+	@Unique
+	@Nullable
+	private UUID laowu$grudgePlayerUuid;
+	@Unique
+	private int laowu$grudgeTicks;
+	@Unique
+	private int laowu$carryNipTicker;
+
 	protected CatMixin(EntityType<? extends TamableAnimal> entityType, Level level) {
 		super(entityType, level);
 	}
@@ -111,13 +144,13 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		builder.define(LAOWU_ACTION_TICKS, 0);
 		builder.define(LAOWU_ACTION_DURATION, 0);
 		builder.define(LAOWU_WEARING_PACK, false);
+		builder.define(LAOWU_CARRIER_ID, -1);
 	}
 
 	@Inject(method = "registerGoals", at = @At("TAIL"))
 	private void laowu$registerGoals(CallbackInfo ci) {
 		Cat self = (Cat) (Object) this;
-		// Replace vanilla Cat's all-damage panic (which panics on mobAttack and breaks Cat Duels)
-		// with environmental-only panic (fire/freezing/drowning), matching combat-capable wolves.
+		// Environmental-only panic (fire/freezing/drowning) so duel slaps never break Cat Duels
 		this.goalSelector.removeAllGoals(g -> g instanceof TamableAnimal.TamableAnimalPanicGoal);
 		this.goalSelector.addGoal(1, this.new TamableAnimalPanicGoal(1.5, DamageTypeTags.PANIC_ENVIRONMENTAL_CAUSES));
 
@@ -133,7 +166,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 			@Override
 			public boolean canUse() {
 				if (CatMixin.this.laowu$isInDuel() || CatMixin.this.laowu$getRetreatTicks() > 0
-					|| CatMixin.this.laowu$isDeparting()) {
+					|| CatMixin.this.laowu$isDeparting() || CatMixin.this.laowu$singleThreadLocked) {
 					return false;
 				}
 				LivingEntity owner = self.getOwner();
@@ -147,7 +180,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 			@Override
 			public boolean canUse() {
 				if (CatMixin.this.laowu$isInDuel() || CatMixin.this.laowu$getRetreatTicks() > 0
-					|| CatMixin.this.laowu$isDeparting()) {
+					|| CatMixin.this.laowu$isDeparting() || CatMixin.this.laowu$singleThreadLocked) {
 					return false;
 				}
 				LivingEntity owner = self.getOwner();
@@ -161,11 +194,16 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 			@Override
 			public boolean canUse() {
 				if (CatMixin.this.laowu$isInDuel() || CatMixin.this.laowu$getRetreatTicks() > 0
-					|| CatMixin.this.laowu$isDeparting()
+					|| CatMixin.this.laowu$isDeparting() || CatMixin.this.laowu$singleThreadLocked
 					|| CatMixin.this.laowu$getActionState() == LaowuActionState.CONFUSED) {
 					return false;
 				}
-				if (self.getLastHurtByMob() instanceof Cat) {
+				LivingEntity attacker = self.getLastHurtByMob();
+				if (attacker instanceof Cat) {
+					return false;
+				}
+				if (attacker != null && attacker.getUUID().equals(CatMixin.this.laowu$throwerUuid)
+					&& CatMixin.this.laowu$singleThreadLocked) {
 					return false;
 				}
 				return super.canUse();
@@ -174,10 +212,19 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		this.targetSelector.addGoal(4, new LaowuTerritorialTargetGoal(self));
 	}
 
+	@Inject(method = "reassessTameGoals", at = @At("TAIL"))
+	private void laowu$letFierceWildCatsStandGround(CallbackInfo ci) {
+		// Fierce untamed stray "老吴" cats (laowu >= 50) stand their ground and hiss instead of fleeing players on sight!
+		if (!this.isTame() && this.laowu$getLaowuValue() >= 50) {
+			this.goalSelector.removeAllGoals(g -> g instanceof AvoidEntityGoal<?>);
+		}
+	}
+
 	@Inject(method = "addAdditionalSaveData", at = @At("TAIL"))
 	private void laowu$addAdditionalSaveData(ValueOutput output, CallbackInfo ci) {
 		output.putInt("LaowuValue", this.laowu$getLaowuValue());
 		output.putBoolean("LaowuInit", this.laowu$initialized);
+		output.putBoolean("LaowuTameSoftened", this.laowu$tameSoftened);
 		output.putBoolean("LaowuWearingPack", this.laowu$isWearingPack());
 		boolean departing = this.laowu$isDeparting();
 		output.putBoolean("LaowuDeparting", departing);
@@ -196,6 +243,8 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	@Inject(method = "readAdditionalSaveData", at = @At("TAIL"))
 	private void laowu$readAdditionalSaveData(ValueInput input, CallbackInfo ci) {
 		this.laowu$initialized = input.getBooleanOr("LaowuInit", false);
+		this.laowu$tameSoftened = input.getBooleanOr("LaowuTameSoftened", this.isTame());
+		this.laowu$wasUntamed = !this.isTame();
 		if (this.laowu$initialized) {
 			this.laowu$setLaowuValue(input.getIntOr("LaowuValue", 50));
 		}
@@ -235,19 +284,56 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	@Inject(method = "tick", at = @At("TAIL"))
 	private void laowu$tick(CallbackInfo ci) {
 		if (!this.level().isClientSide()) {
+			Cat self = (Cat) (Object) this;
 			if (!this.laowu$initialized) {
-				Cat self = (Cat) (Object) this;
 				String variantPath = self.getVariant().unwrapKey()
 					.map(key -> key.identifier().getPath())
 					.orElse("");
-				this.laowu$setLaowuValue(LaowuTemperament.initialValue(this.getUUID(), variantPath));
+				// Untamed wild cats start naturally fiercer ("野猫更老吴")!
+				int initVal = this.isTame()
+					? LaowuTemperament.initialValue(this.getUUID(), variantPath)
+					: LaowuTemperament.initialWildValue(this.getUUID(), variantPath);
+				this.laowu$setLaowuValue(initVal);
+				this.laowu$wasUntamed = !this.isTame();
+				this.laowu$tameSoftened = this.isTame();
 				this.laowu$initialized = true;
+				if (!this.isTame() && initVal >= 50) {
+					this.goalSelector.removeAllGoals(g -> g instanceof AvoidEntityGoal<?>);
+				}
 			}
+
+			// Detect real wild -> tamed transition: taming softens hidden Laowu value so housecats become gentler!
+			if (this.laowu$wasUntamed && this.isTame() && !this.laowu$tameSoftened) {
+				this.laowu$tameSoftened = true;
+				this.laowu$wasUntamed = false;
+				this.laowu$setLaowuValue(LaowuTemperament.afterTaming(this.laowu$getLaowuValue()));
+				this.laowu$grudgePlayerUuid = null;
+				this.laowu$grudgeTicks = 0;
+				if (this.level() instanceof ServerLevel serverLevel) {
+					float pitch = this.isBaby() ? 1.30F : 1.05F;
+					serverLevel.playSound(null, this.blockPosition(), LaowuSounds.CAT_CUTE, SoundSource.NEUTRAL, 0.90F, pitch);
+					serverLevel.sendParticles(ParticleTypes.HEART,
+						this.getX(), this.getEyeY() + 0.3, this.getZ(), 5, 0.25, 0.15, 0.25, 0.02);
+					if (this.getOwner() instanceof ServerPlayer ownerSp) {
+						Component nm = this.hasCustomName() ? this.getCustomName() : Component.translatable("laowu.default_cat_name");
+						ownerSp.sendOverlayMessage(Component.translatable("laowu.tame.softened", nm).withStyle(ChatFormatting.GREEN));
+					}
+				}
+			} else if (!this.isTame()) {
+				this.laowu$wasUntamed = true;
+			}
+
 			laowu$syncCombatAttributes();
 
 			if (this.laowu$hissCooldown > 0) this.laowu$hissCooldown--;
 			if (this.laowu$duelCooldown > 0) this.laowu$duelCooldown--;
 			if (this.laowu$restDesireTicks > 0) this.laowu$restDesireTicks--;
+			if (this.laowu$grudgeTicks > 0) {
+				this.laowu$grudgeTicks--;
+				if (this.laowu$grudgeTicks == 0) {
+					this.laowu$grudgePlayerUuid = null;
+				}
+			}
 			if (this.laowu$retreatTicks > 0) {
 				this.laowu$retreatTicks--;
 				if (this.laowu$retreatTicks == 0) {
@@ -258,6 +344,83 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 				this.laowu$duelTicksRemaining--;
 				if (this.laowu$duelTicksRemaining == 0) {
 					this.laowu$endCatDuel(false);
+				}
+			}
+
+			// Carried-by-player tick supervision + smooth chest positioning + occasional wild high-XM nip while held!
+			int carrierId = this.laowu$getCarrierId();
+			if (carrierId >= 0) {
+				Entity carrierEntity = this.level().getEntity(carrierId);
+				if (!(carrierEntity instanceof Player carrier) || !carrier.isAlive() || carrier.isSpectator()
+					|| carrier.level() != this.level() || this.distanceToSqr(carrier) > 36.0) {
+					this.laowu$setCarrierId(-1);
+					this.laowu$carryNipTicker = 0;
+				} else {
+					laowu$snapToCarrierChest(carrier);
+					if (this.laowu$getActionState() != LaowuActionState.CARRIED || this.laowu$getActionTicks() < 10) {
+						this.laowu$startAction(LaowuActionState.CARRIED, LaowuActionState.CARRIED.defaultDurationTicks());
+					}
+					if (!this.isTame() && this.laowu$getLaowuValue() >= 68
+						&& this.getHealth() >= this.getMaxHealth() * 0.50F && ++this.laowu$carryNipTicker >= 55) {
+						this.laowu$carryNipTicker = 0;
+						if (this.getRandom().nextFloat() < 0.35F && this.level() instanceof ServerLevel serverLevel
+							&& carrier instanceof ServerPlayer sp) {
+							if (!sp.getAbilities().instabuild) {
+								sp.hurtServer(serverLevel, this.damageSources().mobAttack(self), 1.5F);
+							}
+							this.laowu$setGrudgePlayer(sp.getUUID(), 200);
+							serverLevel.playSound(null, sp.blockPosition(), LaowuSounds.CAT_HISS, SoundSource.NEUTRAL,
+								0.95F, this.isBaby() ? 1.32F : 1.0F);
+							serverLevel.sendParticles(ParticleTypes.ANGRY_VILLAGER,
+								sp.getX(), sp.getEyeY() + 0.25, sp.getZ(), 3, 0.2, 0.15, 0.2, 0.02);
+						}
+					}
+				}
+			} else {
+				this.laowu$carryNipTicker = 0;
+				if (this.laowu$getActionState() == LaowuActionState.CARRIED) {
+					this.entityData.set(LAOWU_ACTION, LaowuActionState.IDLE.id());
+					this.entityData.set(LAOWU_ACTION_TICKS, 0);
+				}
+			}
+
+			// Forced-throw single-threaded matchmaking ("扔到其他动物面前强制进入基米斗，单线程不回头咬扔它的人")!
+			if (this.laowu$thrownDuelTicks > 0 && this.level() instanceof ServerLevel serverLevel) {
+				this.laowu$thrownDuelTicks--;
+				if (!this.laowu$isCarried() && laowu$tryMatchThrownOpponent(serverLevel, self)) {
+					this.laowu$thrownDuelTicks = 0;
+				}
+			}
+
+			// Single-threaded lock guard: while locked onto a forced duel/combat target, NEVER attack/bite thrower!
+			if (this.laowu$singleThreadLocked) {
+				boolean activeFight = this.laowu$isInDuel()
+					|| (this.getTarget() != null && this.getTarget().isAlive()
+						&& !this.getTarget().getUUID().equals(this.laowu$throwerUuid));
+				if (!activeFight) {
+					this.laowu$singleThreadLocked = false;
+				} else {
+					this.laowu$grudgePlayerUuid = null;
+					this.laowu$grudgeTicks = 0;
+					if (this.getTarget() != null && this.getTarget().getUUID().equals(this.laowu$throwerUuid)) {
+						this.setTarget(null);
+					}
+					if (this.getLastHurtByMob() != null && this.getLastHurtByMob().getUUID().equals(this.laowu$throwerUuid)) {
+						this.setLastHurtByMob(null);
+					}
+				}
+			} else if (!this.laowu$isCarried() && this.laowu$thrownDuelTicks <= 0 && this.laowu$grudgeTicks > 0
+				&& this.laowu$grudgePlayerUuid != null && !this.laowu$isInDuel()
+				&& this.level() instanceof ServerLevel serverLevel) {
+				// Feral cat that bit grabber & was NOT thrown at a rival hisses/swipes once if player stays right next to it
+				if (serverLevel.getPlayerByUUID(this.laowu$grudgePlayerUuid) instanceof ServerPlayer sp
+					&& sp.isAlive() && !sp.isSpectator() && this.distanceToSqr(sp) <= 6.25 && this.laowu$hissCooldown <= 0) {
+					this.laowu$performHiss(sp, false);
+					if (!sp.getAbilities().instabuild) {
+						sp.hurtServer(serverLevel, this.damageSources().mobAttack(self), 1.5F);
+					}
+					this.laowu$grudgePlayerUuid = null;
+					this.laowu$grudgeTicks = 0;
 				}
 			}
 
@@ -273,7 +436,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 				this.setTarget(null);
 			}
 
-			// Consistency guards: validate departing/backpack & bidirectional Cat <-> Nest binding
+			// Consistency guards: validate departing/backpack & bidirectional Cat/Kitten <-> Nest binding
 			if (this.level() instanceof ServerLevel serverLevel) {
 				if (this.laowu$isDeparting()) {
 					if (this.laowu$boundNestPos == null) {
@@ -288,10 +451,9 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 					if (this.laowu$isWearingPack()) {
 						this.laowu$setWearingPack(false);
 					}
-					// Self-heal stale Cat -> Nest claim if nest was broken, unbound, or rebound while this cat was absent/unloaded
 					if (this.laowu$boundNestPos != null && serverLevel.isLoaded(this.laowu$boundNestPos)) {
 						if (!(serverLevel.getBlockEntity(this.laowu$boundNestPos) instanceof CatNestBlockEntity nest)
-							|| !this.getUUID().equals(nest.getBoundCatUuid())) {
+							|| !nest.ownsCatOrKitten(self)) {
 							this.laowu$boundNestPos = null;
 							this.laowu$restingInNest = false;
 						}
@@ -310,27 +472,118 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 				}
 			}
 
-			// Expressive particles during hiss & chew-gum actions
+			// Expressive particles during hiss, standoff & chew-gum actions
 			LaowuActionState act = this.laowu$getActionState();
 			if (act == LaowuActionState.HISS && this.level() instanceof ServerLevel serverLevel) {
 				int dur = Math.max(1, this.laowu$getActionDuration());
 				int elapsed = dur - ticks;
 				if (elapsed >= 2 && elapsed <= 18 && elapsed % 3 == 0) {
 					Vec3 look = this.getLookAngle();
-					double px = this.getX() + look.x * 0.42;
-					double py = this.getEyeY() - 0.08;
-					double pz = this.getZ() + look.z * 0.42;
+					double px = this.getX() + look.x * 0.40;
+					double py = this.getEyeY() - 0.06;
+					double pz = this.getZ() + look.z * 0.40;
 					serverLevel.sendParticles(ParticleTypes.CLOUD, px, py, pz, 1, 0.05, 0.03, 0.05, 0.02);
-					if (this.laowu$getLaowuValue() >= 70 && elapsed % 6 == 0) {
+					if (this.laowu$getLaowuValue() >= 65 && elapsed % 6 == 0) {
 						serverLevel.sendParticles(ParticleTypes.ANGRY_VILLAGER, this.getX(), this.getEyeY() + 0.25, this.getZ(),
-							1, 0.15, 0.08, 0.15, 0.0);
+							1, 0.14, 0.08, 0.14, 0.0);
 					}
 				}
-			} else if (act == LaowuActionState.CHEW_GUM && this.level() instanceof ServerLevel serverLevel && ticks % 8 == 0) {
+			} else if ((act == LaowuActionState.CHEW_GUM || act == LaowuActionState.STANDOFF)
+				&& this.level() instanceof ServerLevel serverLevel && ticks % 14 == 0) {
 				serverLevel.sendParticles(ParticleTypes.ANGRY_VILLAGER, this.getX(), this.getEyeY() + 0.26, this.getZ(),
 					1, 0.12, 0.06, 0.12, 0.0);
 			}
+		} else {
+			// Client-side smooth carry follow so held cats stay rock-steady in front of the player's chest
+			int carrierId = this.laowu$getCarrierId();
+			if (carrierId >= 0 && this.level().getEntity(carrierId) instanceof Player carrier && carrier.isAlive()) {
+				laowu$snapToCarrierChest(carrier);
+			}
 		}
+	}
+
+	@Unique
+	private void laowu$snapToCarrierChest(Player carrier) {
+		float bodyYawRad = carrier.yBodyRot * ((float) Math.PI / 180.0F);
+		double fwd = this.isBaby() ? 0.54 : 0.64;
+		double fwdX = -Math.sin(bodyYawRad) * fwd;
+		double fwdZ = Math.cos(bodyYawRad) * fwd;
+		double holdY = carrier.getY() + (carrier.isCrouching() ? 0.42 : 0.58);
+		this.setPos(carrier.getX() + fwdX, holdY, carrier.getZ() + fwdZ);
+		this.setDeltaMovement(Vec3.ZERO);
+		this.fallDistance = 0.0;
+		this.setYRot(carrier.yBodyRot);
+		this.setYBodyRot(carrier.yBodyRot);
+		this.setYHeadRot(carrier.yHeadRot);
+	}
+
+	@Override
+	public boolean isPickable() {
+		if (this.laowu$isCarried()) {
+			return false;
+		}
+		return super.isPickable();
+	}
+
+	@Override
+	public boolean isPushable() {
+		if (this.laowu$isCarried()) {
+			return false;
+		}
+		return super.isPushable();
+	}
+
+	@Unique
+	private boolean laowu$tryMatchThrownOpponent(ServerLevel serverLevel, Cat self) {
+		AABB search = this.getBoundingBox().inflate(5.5, 3.0, 5.5);
+		// Priority 1: Another adult Cat -> forced Cat Duel (基米斗) with snappy glare standoff & single-thread lock!
+		List<Cat> rivalCats = serverLevel.getEntitiesOfClass(Cat.class, search, other ->
+			other != self && other.isAlive() && !other.isBaby() && !other.isPassenger()
+				&& !((LaowuCatAccess) other).laowu$isDeparting()
+		);
+		if (!rivalCats.isEmpty() && !self.isBaby()) {
+			rivalCats.sort(Comparator.comparingDouble(self::distanceToSqr));
+			Cat rival = rivalCats.getFirst();
+			rival.setOrderedToSit(false);
+			rival.setInSittingPose(false);
+			this.laowu$singleThreadLocked = true;
+			this.laowu$grudgePlayerUuid = null;
+			this.laowu$grudgeTicks = 0;
+			this.setTarget(null);
+			this.setLastHurtByMob(null);
+			this.laowu$startCatDuel(rival, true, 36);
+			((LaowuCatAccess) rival).laowu$startCatDuel(self, true, 36);
+
+			if (this.laowu$throwerUuid != null && serverLevel.getPlayerByUUID(this.laowu$throwerUuid) instanceof ServerPlayer sp) {
+				LaowuAdvancements.grant(sp, "cat_duel");
+				Component selfNm = this.hasCustomName() ? this.getCustomName() : Component.translatable("laowu.default_cat_name");
+				Component oppNm = rival.hasCustomName() ? rival.getCustomName() : Component.translatable("laowu.default_cat_name");
+				sp.sendOverlayMessage(Component.translatable("laowu.carry.forced_duel", selfNm, oppNm).withStyle(ChatFormatting.GOLD));
+			}
+			return true;
+		}
+
+		// Priority 2: Any other living animal/mob (excluding thrower, players, baby cats, and creepers) -> forced single-threaded combat!
+		List<Mob> rivalMobs = serverLevel.getEntitiesOfClass(Mob.class, search, mob ->
+			mob != self && mob.isAlive() && !(mob instanceof Cat) && !(mob instanceof Creeper)
+				&& !mob.isSpectator() && !mob.getUUID().equals(this.laowu$throwerUuid)
+		);
+		if (!rivalMobs.isEmpty() && !self.isBaby()) {
+			rivalMobs.sort(Comparator.comparingDouble(self::distanceToSqr));
+			Mob target = rivalMobs.getFirst();
+			this.laowu$singleThreadLocked = true;
+			this.laowu$grudgePlayerUuid = null;
+			this.laowu$grudgeTicks = 0;
+			this.setLastHurtByMob(null);
+			this.setTarget(target);
+			this.laowu$performHiss(target, false);
+			if (this.laowu$throwerUuid != null && serverLevel.getPlayerByUUID(this.laowu$throwerUuid) instanceof ServerPlayer sp) {
+				Component selfNm = this.hasCustomName() ? this.getCustomName() : Component.translatable("laowu.default_cat_name");
+				sp.sendOverlayMessage(Component.translatable("laowu.carry.forced_duel", selfNm, target.getDisplayName()).withStyle(ChatFormatting.GOLD));
+			}
+			return true;
+		}
+		return false;
 	}
 
 	@Inject(method = "mobInteract", at = @At("HEAD"), cancellable = true)
@@ -351,7 +604,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 				}
 				this.laowu$adjustLaowuValue(14);
 				this.laowu$performHiss(player, false);
-				if (player instanceof net.minecraft.server.level.ServerPlayer sp) {
+				if (player instanceof ServerPlayer sp) {
 					LaowuAdvancements.grant(sp, "dog_food_rage");
 				}
 				if (this.level() instanceof ServerLevel serverLevel) {
@@ -363,15 +616,17 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 			return;
 		}
 
-		// Sneak + right-click a tamed owned cat -> bind & open nearby/bound Cat Nest Expedition terminal!
-		if (player.isShiftKeyDown() && self.isTame() && self.isOwnedBy(player) && held.isEmpty()) {
-			CatNestBlockEntity nest = CatNestBlockEntity.findNearestNestForCat(this.level(), self, 12);
-			if (nest != null && nest.canBindCat(self)) {
-				if (!this.level().isClientSide()) {
-					if (nest.bindCat(self)) {
-						player.openMenu(nest);
-					}
+		// Sneak + empty-hand right-click ANY cat (tamed or wild, adult or baby!) -> scoop up the cat!
+		// While carrying: right-click Cat Nest places & binds (adults 1-to-1 / multi-kitten bundle);
+		// right-click air or mob tosses the cat into forced single-threaded Cat Duel!
+		if (player.isShiftKeyDown() && held.isEmpty() && hand == InteractionHand.MAIN_HAND
+			&& !this.laowu$isCarried() && LaowuCarryHandler.getCarriedCat(player) == null) {
+			if (!this.level().isClientSide() && player instanceof ServerPlayer sp) {
+				if (LaowuCarryHandler.tryGrabCat(sp, self)) {
+					cir.setReturnValue(InteractionResult.SUCCESS);
+					return;
 				}
+			} else {
 				cir.setReturnValue(InteractionResult.SUCCESS);
 				return;
 			}
@@ -398,7 +653,10 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	private void laowu$syncCombatAttributes() {
 		AttributeInstance maxHealth = this.getAttribute(Attributes.MAX_HEALTH);
 		if (maxHealth != null) {
-			double desired = this.isTame() ? (16.0 + (this.laowu$getLaowuValue() / 25.0) * 2.0) : 10.0;
+			// Wild cats also have decent alley-cat resilience (14..20 HP) so wild duels & hisses feel lively!
+			double desired = this.isTame()
+				? (16.0 + (this.laowu$getLaowuValue() / 25.0) * 2.0)
+				: (14.0 + (this.laowu$getLaowuValue() / 25.0) * 1.5);
 			if (Math.abs(maxHealth.getBaseValue() - desired) > 0.25) {
 				double ratio = this.getHealth() / Math.max(1.0, maxHealth.getValue());
 				maxHealth.setBaseValue(desired);
@@ -415,7 +673,11 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	@Override
 	public void laowu$setLaowuValue(int value) {
 		this.laowu$initialized = true;
-		this.entityData.set(LAOWU_VALUE, LaowuTemperament.clamp(value));
+		int clamped = LaowuTemperament.clamp(value);
+		this.entityData.set(LAOWU_VALUE, clamped);
+		if (!this.isTame() && clamped >= 50) {
+			this.goalSelector.removeAllGoals(g -> g instanceof AvoidEntityGoal<?>);
+		}
 	}
 
 	@Override
@@ -507,17 +769,18 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		this.laowu$hissCooldown = LaowuTemperament.hissCooldownTicks(laowu);
 
 		if (this.level() instanceof ServerLevel serverLevel) {
-			float pitch = 0.92F + this.getRandom().nextFloat() * 0.16F - (laowu >= 80 ? 0.06F : 0.0F);
+			float basePitch = this.isBaby() ? 1.32F : 0.94F;
+			float pitch = basePitch + this.getRandom().nextFloat() * 0.14F - (!this.isBaby() && laowu >= 80 ? 0.05F : 0.0F);
 			serverLevel.playSound(null, this.blockPosition(), LaowuSounds.CAT_HISS, SoundSource.NEUTRAL, 1.0F, pitch);
 
 			Vec3 look = threat != null
 				? threat.position().subtract(this.position()).normalize()
 				: this.getLookAngle();
 			serverLevel.sendParticles(ParticleTypes.CLOUD,
-				this.getX() + look.x * 0.45, this.getEyeY() - 0.05, this.getZ() + look.z * 0.45,
+				this.getX() + look.x * 0.42, this.getEyeY() - 0.05, this.getZ() + look.z * 0.42,
 				4, 0.10, 0.06, 0.10, 0.03);
 
-			if (applyKnockback) {
+			if (applyKnockback && !this.isBaby()) {
 				double radius = Math.min(5.0, LaowuTemperament.hissTriggerRange(laowu));
 				AABB cone = this.getBoundingBox().inflate(radius, 2.0, radius);
 				List<LivingEntity> mobs = serverLevel.getEntitiesOfClass(LivingEntity.class, cone,
@@ -547,8 +810,6 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		this.laowu$hissCooldown = Math.max(0, ticks);
 	}
 
-	// === v2.0 Implementations ===
-
 	@Override
 	public @Nullable UUID laowu$getDuelOpponentUuid() {
 		return this.laowu$duelOpponentUuid;
@@ -571,7 +832,14 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 	@Override
 	public void laowu$startCatDuel(Cat opponent, boolean provokedByWhisper) {
-		if (opponent == (Object) this || this.laowu$isDeparting()) {
+		// Default extended pre-fight standoff ("歪头 + 不注视的注视 + 长呜对峙", 4.5s - 6.0s!)
+		int defaultStandoff = provokedByWhisper ? (90 + this.getRandom().nextInt(30)) : (85 + this.getRandom().nextInt(35));
+		laowu$startCatDuel(opponent, provokedByWhisper, defaultStandoff);
+	}
+
+	@Override
+	public void laowu$startCatDuel(Cat opponent, boolean provokedByWhisper, int standoffTicks) {
+		if (opponent == (Object) this || this.laowu$isDeparting() || this.isBaby()) {
 			return;
 		}
 		this.setTarget(null);
@@ -580,11 +848,12 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		this.laowu$retreatThreat = null;
 		this.laowu$restingInNest = false;
 		this.laowu$duelOpponentUuid = opponent.getUUID();
-		this.laowu$duelTicksRemaining = provokedByWhisper ? 320 : 220;
+		this.laowu$standoffTicks = Math.max(20, standoffTicks);
+		// Longer total duel ceiling (24s-28s) to accommodate full extended standoff + multi-round exchanges!
+		this.laowu$duelTicksRemaining = (provokedByWhisper ? 560 : 460);
 		this.laowu$duelCooldown = 0;
 
-		LaowuActionState entry = LaowuActionState.randomDuelEntry(this.getRandom());
-		this.laowu$startAction(entry, entry.defaultDurationTicks());
+		this.laowu$startAction(LaowuActionState.STANDOFF, this.laowu$standoffTicks);
 		if (provokedByWhisper && this.level() instanceof ServerLevel serverLevel) {
 			serverLevel.sendParticles(ParticleTypes.ANGRY_VILLAGER,
 				this.getX(), this.getEyeY() + 0.30, this.getZ(), 4, 0.20, 0.12, 0.20, 0.02);
@@ -596,6 +865,8 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		boolean wasDueling = this.laowu$duelOpponentUuid != null;
 		this.laowu$duelOpponentUuid = null;
 		this.laowu$duelTicksRemaining = 0;
+		this.laowu$standoffTicks = 0;
+		this.laowu$singleThreadLocked = false;
 		if (this.getTarget() instanceof Cat) {
 			this.setTarget(null);
 		}
@@ -622,8 +893,8 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		this.laowu$confusedFocus = source;
 		this.laowu$startAction(LaowuActionState.CONFUSED, Math.max(20, durationTicks));
 		if (this.level() instanceof ServerLevel serverLevel) {
-			serverLevel.playSound(null, this.blockPosition(), LaowuSounds.CAT_CONFUSED, SoundSource.NEUTRAL,
-				0.95F, 0.95F + this.getRandom().nextFloat() * 0.16F);
+			float pitch = (this.isBaby() ? 1.28F : 0.96F) + this.getRandom().nextFloat() * 0.14F;
+			serverLevel.playSound(null, this.blockPosition(), LaowuSounds.CAT_CONFUSED, SoundSource.NEUTRAL, 0.95F, pitch);
 			serverLevel.sendParticles(ParticleTypes.NOTE,
 				this.getX(), this.getEyeY() + 0.35, this.getZ(), 3, 0.18, 0.10, 0.18, 0.02);
 		}
@@ -639,10 +910,15 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		this.laowu$endCatDuel(false);
 		this.setTarget(null);
 		this.setLastHurtByMob(null);
+		this.laowu$singleThreadLocked = false;
 		this.laowu$restingInNest = false;
 		this.laowu$retreatThreat = threat;
 		this.laowu$retreatTicks = Math.max(20, durationTicks);
 		this.laowu$startAction(LaowuActionState.FLEE, this.laowu$retreatTicks);
+		if (this.level() instanceof ServerLevel serverLevel) {
+			float pitch = (this.isBaby() ? 1.28F : 0.98F) + this.getRandom().nextFloat() * 0.12F;
+			serverLevel.playSound(null, this.blockPosition(), LaowuSounds.CAT_AGGRIEVED, SoundSource.NEUTRAL, 0.95F, pitch);
+		}
 	}
 
 	@Override
@@ -660,7 +936,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		this.laowu$startAction(LaowuActionState.CHEW_GUM, LaowuActionState.CHEW_GUM.defaultDurationTicks());
 		if (this.level() instanceof ServerLevel serverLevel) {
 			serverLevel.playSound(null, this.blockPosition(), LaowuSounds.CAT_CHEW, SoundSource.NEUTRAL,
-				0.85F, 0.92F + this.getRandom().nextFloat() * 0.18F);
+				0.92F, 0.95F + this.getRandom().nextFloat() * 0.12F);
 			serverLevel.sendParticles(ParticleTypes.ANGRY_VILLAGER,
 				this.getX(), this.getEyeY() + 0.25, this.getZ(), 2, 0.15, 0.10, 0.15, 0.0);
 		}
@@ -684,5 +960,74 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	@Override
 	public void laowu$setRestingInNest(boolean resting) {
 		this.laowu$restingInNest = resting;
+	}
+
+	@Override
+	public int laowu$getStandoffTicks() {
+		return this.laowu$standoffTicks;
+	}
+
+	@Override
+	public void laowu$setStandoffTicks(int ticks) {
+		this.laowu$standoffTicks = Math.max(0, ticks);
+	}
+
+	@Override
+	public boolean laowu$isSingleThreadLocked() {
+		return this.laowu$singleThreadLocked;
+	}
+
+	@Override
+	public void laowu$setSingleThreadLocked(boolean locked) {
+		this.laowu$singleThreadLocked = locked;
+	}
+
+	@Override
+	public @Nullable UUID laowu$getThrowerUuid() {
+		return this.laowu$throwerUuid;
+	}
+
+	@Override
+	public int laowu$getThrownDuelTicks() {
+		return this.laowu$thrownDuelTicks;
+	}
+
+	@Override
+	public void laowu$launchForcedDuelThrow(Player thrower) {
+		this.laowu$throwerUuid = thrower.getUUID();
+		this.laowu$thrownDuelTicks = 75;
+		this.laowu$startAction(LaowuActionState.POUNCE, 18);
+	}
+
+	@Override
+	public @Nullable UUID laowu$getGrudgePlayerUuid() {
+		return this.laowu$grudgePlayerUuid;
+	}
+
+	@Override
+	public void laowu$setGrudgePlayer(@Nullable UUID playerUuid, int ticks) {
+		this.laowu$grudgePlayerUuid = playerUuid;
+		this.laowu$grudgeTicks = playerUuid == null ? 0 : Math.max(0, ticks);
+	}
+
+	@Override
+	public int laowu$getCarrierId() {
+		return this.entityData.get(LAOWU_CARRIER_ID);
+	}
+
+	@Override
+	public void laowu$setCarrierId(int entityId) {
+		this.entityData.set(LAOWU_CARRIER_ID, entityId);
+		this.setNoGravity(entityId >= 0);
+		this.fallDistance = 0.0;
+		if (entityId < 0 && this.laowu$getActionState() == LaowuActionState.CARRIED) {
+			this.entityData.set(LAOWU_ACTION, LaowuActionState.IDLE.id());
+			this.entityData.set(LAOWU_ACTION_TICKS, 0);
+		}
+	}
+
+	@Override
+	public boolean laowu$isCarried() {
+		return this.entityData.get(LAOWU_CARRIER_ID) >= 0;
 	}
 }

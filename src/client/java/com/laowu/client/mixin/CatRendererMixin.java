@@ -24,6 +24,9 @@ public abstract class CatRendererMixin {
 				access.laowu$getActionTicks(),
 				access.laowu$getActionDuration(),
 				access.laowu$isWearingPack(),
+				access.laowu$isCarried(),
+				!cat.isTame(),
+				cat.getId(),
 				partialTick
 			));
 		}

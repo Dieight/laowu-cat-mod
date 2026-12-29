@@ -61,4 +61,18 @@ class LaowuTemperamentTest {
 		assertTrue(white >= 0 && white <= 100);
 		assertTrue(orange > white, "Orange tabby coat should skew higher Laowu XM value");
 	}
+
+	@Test
+	void wildCatsStartFiercerAndTamingSoftensTemperament() {
+		UUID sample = UUID.fromString("87654321-4321-1234-5678-abcdef123456");
+		int tamedBase = LaowuTemperament.initialValue(sample, "tabby");
+		int wildStart = LaowuTemperament.initialWildValue(sample, "tabby");
+		assertTrue(wildStart > tamedBase, "Untamed wild stray cat must start fiercer than tamed base");
+		assertEquals(LaowuTemperament.clamp(tamedBase + LaowuTemperament.WILD_FIERCENESS_BONUS), wildStart);
+
+		int afterTame = LaowuTemperament.afterTaming(wildStart);
+		assertTrue(afterTame < wildStart, "Taming a wild cat must lower its hidden Laowu XM value");
+		assertEquals(LaowuTemperament.clamp(wildStart + LaowuTemperament.TAME_SOOTHE_DELTA), afterTame);
+		assertEquals(0, LaowuTemperament.afterTaming(10), "Taming drop must clamp cleanly at 0");
+	}
 }

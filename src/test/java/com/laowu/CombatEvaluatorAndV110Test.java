@@ -57,22 +57,45 @@ class CombatEvaluatorAndV110Test {
 	}
 
 	@Test
-	void laowuValueAndTamedHomeTurfWeightCombatCourage() {
-		var timidWild = LaowuCombatEvaluator.evaluate(new LaowuCombatEvaluator.Context(
-			64.0, 64.0, 8.0F, 10.0F, 14.0F, 18.0F, 15, 75, false, false, true
+	void wildFeralCatsAreFiercerThanTamedHousecatsAndOwnerAffinityScalesDuelChance() {
+		// At identical HP and XM away from home, a wild feral cat is fiercer than a tamed housecat
+		var wildStray = LaowuCombatEvaluator.evaluate(new LaowuCombatEvaluator.Context(
+			64.0, 64.0, 14.0F, 16.0F, 14.0F, 16.0F, 65, 65, false, false, true
+		));
+		var tameAway = LaowuCombatEvaluator.evaluate(new LaowuCombatEvaluator.Context(
+			64.0, 64.0, 14.0F, 16.0F, 14.0F, 16.0F, 65, 65, true, false, true
 		));
 		var boldHomeTamed = LaowuCombatEvaluator.evaluate(new LaowuCombatEvaluator.Context(
 			64.0, 64.0, 16.0F, 18.0F, 14.0F, 18.0F, 92, 50, true, true, true
 		));
-		assertTrue(timidWild.advantageScore() < boldHomeTamed.advantageScore());
-		assertEquals(LaowuCombatEvaluator.TacticalDecision.RETREAT, timidWild.decision());
+		assertTrue(wildStray.advantageScore() > tameAway.advantageScore(),
+			"Healthy wild stray should be fiercer than an away-from-home tamed cat at equal stats");
 		assertEquals(LaowuCombatEvaluator.TacticalDecision.ATTACK, boldHomeTamed.decision());
+
+		// Spontaneous Cat Duel probability: same-owner << different-owner < wild/feral
+		float sameOwner = LaowuCombatEvaluator.spontaneousDuelChance(true, true, true, 75, 75);
+		float diffOwner = LaowuCombatEvaluator.spontaneousDuelChance(true, true, false, 75, 75);
+		float wildVsTame = LaowuCombatEvaluator.spontaneousDuelChance(false, true, false, 75, 75);
+		float wildVsWild = LaowuCombatEvaluator.spontaneousDuelChance(false, false, false, 75, 75);
+		assertTrue(sameOwner > 0.0F && sameOwner < 0.05F, "Same-owner cats should rarely duel spontaneously: " + sameOwner);
+		assertTrue(diffOwner > sameOwner * 4.0F, "Different-owner cats should duel much more readily than same-owner");
+		assertTrue(wildVsTame > diffOwner, "Wild stray vs tamed should elevate duel probability further");
+		assertTrue(wildVsWild >= wildVsTame, "Two wild strays should have highest territorial duel probability");
+
+		// Feral grab bite-back chance: tamed=0, low XM=0, injured=0, healthy fierce wild > 0.35 and monotonic
+		assertEquals(0.0F, LaowuCombatEvaluator.feralGrabBiteChance(true, 95, 1.0F));
+		assertEquals(0.0F, LaowuCombatEvaluator.feralGrabBiteChance(false, 45, 1.0F));
+		assertEquals(0.0F, LaowuCombatEvaluator.feralGrabBiteChance(false, 90, 0.40F));
+		float bite55 = LaowuCombatEvaluator.feralGrabBiteChance(false, 55, 0.85F);
+		float bite85 = LaowuCombatEvaluator.feralGrabBiteChance(false, 85, 0.85F);
+		float bite100 = LaowuCombatEvaluator.feralGrabBiteChance(false, 100, 1.0F);
+		assertTrue(bite55 >= 0.35F && bite85 > bite55 && bite100 > bite85 && bite100 <= 0.86F);
 	}
 
 	@Test
-	void v110ActionStatesSoundsRecipesAnd9TutorialAdvancementsAreComplete() throws Exception {
-		// 14 action states with 4 distinct duel entry animations
-		assertEquals(14, LaowuActionState.values().length);
+	void v120ActionStatesSoundsRecipesAnd9TutorialAdvancementsAreComplete() throws Exception {
+		// 16 action states (including STANDOFF & CARRIED) with 4 distinct duel entry animations
+		assertEquals(16, LaowuActionState.values().length);
 		int entryCount = 0;
 		for (LaowuActionState st : LaowuActionState.values()) {
 			assertEquals(st, LaowuActionState.byId(st.id()));
@@ -84,7 +107,7 @@ class CombatEvaluatorAndV110Test {
 		try (InputStream in = getClass().getResourceAsStream("/assets/laowu/sounds.json")) {
 			assertNotNull(in, "Missing sounds.json");
 			JsonObject root = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject();
-			assertTrue(root.size() >= 11, "Expected >=11 sound events, got " + root.size());
+			assertTrue(root.size() >= 13, "Expected >=13 sound events, got " + root.size());
 			int totalFiles = 0;
 			for (Map.Entry<String, JsonElement> entry : root.entrySet()) {
 				for (JsonElement s : entry.getValue().getAsJsonObject().getAsJsonArray("sounds")) {
@@ -97,7 +120,7 @@ class CombatEvaluatorAndV110Test {
 					}
 				}
 			}
-			assertEquals(23, totalFiles, "Expected all 23 OGG sound files to be referenced and valid");
+			assertEquals(39, totalFiles, "Expected all 39 OGG sound files to be referenced and valid");
 		}
 
 		// Verify all 9 vanilla tutorial advancements & 3 recipes exist and parse cleanly

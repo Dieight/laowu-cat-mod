@@ -16,13 +16,22 @@ import net.minecraft.world.entity.animal.feline.Cat;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * Allows tamed cats to proactively walk back to their bound Cat Nest and curl up to rest & regenerate health:
+ * Allows bound cats AND shared baby kittens (up to 4 kittens sharing one Cat Nest!) to proactively walk
+ * back to their bound Cat Nest and curl up into a zero-clipping loaf to rest & regenerate health:
  * - After returning from an expedition
  * - After finishing a Cat Duel (基米斗)
  * - During nighttime (level.isDarkOutside())
  * - Whenever injured (health < maxHealth)
  */
 public final class LaowuRestInNestGoal extends Goal {
+	// Cozy 4-corner huddle offsets inside a single Cat Nest so multiple baby kittens never overlap!
+	private static final double[][] KITTEN_SLOTS = new double[][]{
+		{0.34, 0.34},
+		{0.66, 0.34},
+		{0.34, 0.66},
+		{0.66, 0.66}
+	};
+
 	private final Cat cat;
 	private final LaowuCatAccess access;
 	private int repathTicks;
@@ -41,10 +50,13 @@ public final class LaowuRestInNestGoal extends Goal {
 
 	@Override
 	public boolean canUse() {
-		if (!cat.isTame() || cat.isOrderedToSit() || access.laowu$isDeparting() || access.laowu$isInDuel()) {
+		if (cat.isOrderedToSit() || cat.isPassenger() || access.laowu$isCarried() || access.laowu$isDeparting() || access.laowu$isInDuel()) {
 			return false;
 		}
-		if (cat.getTarget() != null || access.laowu$getRetreatTicks() > 0) {
+		if (!cat.isTame() && !cat.isBaby()) {
+			return false;
+		}
+		if (cat.getTarget() != null || access.laowu$getRetreatTicks() > 0 || access.laowu$getThrownDuelTicks() > 0) {
 			return false;
 		}
 		if (access.laowu$getActionState() == LaowuActionState.CONFUSED) {
@@ -62,10 +74,13 @@ public final class LaowuRestInNestGoal extends Goal {
 
 	@Override
 	public boolean canContinueToUse() {
-		if (!cat.isTame() || cat.isOrderedToSit() || access.laowu$isDeparting() || access.laowu$isInDuel()) {
+		if (cat.isOrderedToSit() || cat.isPassenger() || access.laowu$isCarried() || access.laowu$isDeparting() || access.laowu$isInDuel()) {
 			return false;
 		}
-		if (cat.getTarget() != null || access.laowu$getRetreatTicks() > 0) {
+		if (!cat.isTame() && !cat.isBaby()) {
+			return false;
+		}
+		if (cat.getTarget() != null || access.laowu$getRetreatTicks() > 0 || access.laowu$getThrownDuelTicks() > 0) {
 			return false;
 		}
 		if (access.laowu$getActionState() == LaowuActionState.CONFUSED) {
@@ -96,12 +111,22 @@ public final class LaowuRestInNestGoal extends Goal {
 		if (nestPos == null) {
 			return;
 		}
-		double cx = nestPos.getX() + 0.5;
-		double cy = nestPos.getY() + 0.22;
-		double cz = nestPos.getZ() + 0.5;
+		double ox = 0.5;
+		double oz = 0.5;
+		if (cat.isBaby() && cat.level().getBlockEntity(nestPos) instanceof CatNestBlockEntity nest) {
+			int idx = nest.getKittenNestSlotIndex(cat.getUUID());
+			if (idx >= 0) {
+				double[] slot = KITTEN_SLOTS[idx % KITTEN_SLOTS.length];
+				ox = slot[0];
+				oz = slot[1];
+			}
+		}
+		double cx = nestPos.getX() + ox;
+		double cy = nestPos.getY() + 0.20;
+		double cz = nestPos.getZ() + oz;
 		double distSqr = cat.distanceToSqr(cx, cy, cz);
 
-		if (distSqr > 1.35) {
+		if (distSqr > (cat.isBaby() ? 1.15 : 1.35)) {
 			access.laowu$setRestingInNest(false);
 			if (--repathTicks <= 0) {
 				repathTicks = 12;
@@ -112,8 +137,8 @@ public final class LaowuRestInNestGoal extends Goal {
 
 		// Curled up snugly inside the bound Cat Nest cushion!
 		cat.getNavigation().stop();
-		if (distSqr > 0.14) {
-			cat.setDeltaMovement((cx - cat.getX()) * 0.18, cat.getDeltaMovement().y, (cz - cat.getZ()) * 0.18);
+		if (distSqr > 0.08) {
+			cat.setDeltaMovement((cx - cat.getX()) * 0.20, cat.getDeltaMovement().y, (cz - cat.getZ()) * 0.20);
 		}
 		access.laowu$setRestingInNest(true);
 		if (access.laowu$getActionState() != LaowuActionState.NEST_REST || access.laowu$getActionTicks() < 20) {
@@ -130,20 +155,23 @@ public final class LaowuRestInNestGoal extends Goal {
 				cat.heal(1.0F);
 				serverLevel.sendParticles(ParticleTypes.HEART,
 					cat.getX(), cat.getEyeY() + 0.25, cat.getZ(),
-					2, 0.20, 0.12, 0.20, 0.02);
+					2, 0.18, 0.10, 0.18, 0.02);
 			}
-			// Soft cozy purr periodically
+			// Soft cozy purr periodically (higher pitch for baby kittens!)
 			if (restTicks % 110 == 20) {
+				float pitch = (cat.isBaby() ? 1.28F : 0.94F) + cat.getRandom().nextFloat() * 0.12F;
 				serverLevel.playSound(null, cat.blockPosition(), LaowuSounds.CAT_REST_PURR, SoundSource.NEUTRAL,
-					0.55F, 0.94F + cat.getRandom().nextFloat() * 0.12F);
+					0.55F, pitch);
 			}
 		}
 	}
 
 	private boolean wantsRestNow() {
+		// Baby kittens bound to a nest also love napping there whenever idle or tired!
 		return access.laowu$getRestDesireTicks() > 0
 			|| cat.getHealth() < cat.getMaxHealth()
-			|| cat.level().isDarkOutside();
+			|| cat.level().isDarkOutside()
+			|| cat.isBaby();
 	}
 
 	private boolean isValidLoadedNest(BlockPos pos) {
@@ -154,8 +182,8 @@ public final class LaowuRestInNestGoal extends Goal {
 		if (!state.is(LaowuBlocksAndItems.CAT_NEST)) {
 			return false;
 		}
-		// Strictly verify mutual 1-to-1 ownership so a displaced cat never rests in another cat's nest
+		// Strictly verify mutual ownership (1-to-1 adult OR shared kitten bundle!)
 		return cat.level().getBlockEntity(pos) instanceof CatNestBlockEntity nest
-			&& cat.getUUID().equals(nest.getBoundCatUuid());
+			&& nest.ownsCatOrKitten(cat);
 	}
 }

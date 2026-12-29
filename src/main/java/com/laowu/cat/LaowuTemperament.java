@@ -9,6 +9,9 @@ import java.util.UUID;
 public final class LaowuTemperament {
 	public static final int MIN_VALUE = 0;
 	public static final int MAX_VALUE = 100;
+	/** Wild stray cats start naturally fiercer (+18 XM), and mellow out (-22 XM) once tamed! */
+	public static final int WILD_FIERCENESS_BONUS = 18;
+	public static final int TAME_SOOTHE_DELTA = -22;
 
 	public enum Tier {
 		GENTLE("gentle", 0, 24),
@@ -71,6 +74,16 @@ public final class LaowuTemperament {
 			default -> 16;                      // Sweeter coats still have range (16..71)
 		};
 		return clamp(roll + coatBias);
+	}
+
+	/** Untamed wild stray cats start noticeably fiercer ("野猫天生更老吴") before being tamed. */
+	public static int initialWildValue(UUID uuid, String variantPath) {
+		return clamp(initialValue(uuid, variantPath) + WILD_FIERCENESS_BONUS);
+	}
+
+	/** Taming a wild cat softens its feral edge so housecats become gentler than untamed strays. */
+	public static int afterTaming(int wildLaowuValue) {
+		return clamp(wildLaowuValue + TAME_SOOTHE_DELTA);
 	}
 
 	public static Tier tier(int laowuValue) {

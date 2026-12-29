@@ -7,6 +7,7 @@ import com.laowu.cat.LaowuCombatEvaluator;
 import com.laowu.cat.LaowuTemperament;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -21,12 +22,14 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Cat-vs-Cat Duel AI (基米斗):
- * - Spontaneous territorial encounters weighted by height advantage, HP, hidden Laowu value & tamed status.
- * - Provoked high-energy duels triggered by 「古神的低语」.
- * - 4 distinct fast-jump entry animations (crab hop, spring vault, low dash, rear strut).
- * - Standoff & mid-battle "chewing gum" jaw-chomp provocation (嚼口香糖), arching hisses, pounces & paw combos.
- * - Non-lethal yield line: losing cat tucks tail and flees back to its bound nest to recover HP!
+ * Cat-vs-Cat Duel AI (基米斗) v1.2.0:
+ * - Phase 1 (Extended Psychological Standoff, 4.5-6.25s): slow sideways circling, tilted head &
+ *   deliberate averted sidelong glare ("不注视的注视"), alternating long "老吴~~~" yowls & chew-gum taunts!
+ * - Phase 2 (Explosive Jump Entry): 4 dramatic entry animations (crab hop, spring vault, low dash, rear strut).
+ * - Phase 3 (Multi-Round Paced Combat): softer per-slap damage for authentic multi-exchange duels,
+ *   mid-battle chew-gum / standoff breathers, and strict non-lethal yield with aggrieved whine -> nest recovery!
+ * - Owner-aware spontaneous duel probability: same-owner housemates rarely fight spontaneously,
+ *   while different-owner or feral stray cats engage much more readily!
  */
 public final class LaowuDuelGoal extends Goal {
 	private final Cat cat;
@@ -35,11 +38,13 @@ public final class LaowuDuelGoal extends Goal {
 	private int scanCooldown = 35;
 	private int actionCooldown;
 	private int entryTicks;
+	private boolean entryStarted;
 	private boolean entryImpulseApplied;
 	private boolean nextLeftSwipe = true;
 	private int comboRemaining;
 	private int repathTicks;
 	private int chewCooldown;
+	private int yowlCooldown;
 
 	public LaowuDuelGoal(Cat cat) {
 		this.cat = cat;
@@ -54,17 +59,15 @@ public final class LaowuDuelGoal extends Goal {
 
 	@Override
 	public boolean canUse() {
-		if (cat.isBaby() || cat.isOrderedToSit() || cat.isSleeping() || access.laowu$isDeparting()) {
+		if (cat.isBaby() || cat.isOrderedToSit() || cat.isSleeping() || cat.isPassenger() || access.laowu$isCarried() || access.laowu$isDeparting()) {
 			return false;
 		}
 		if (access.laowu$getRetreatTicks() > 0 || access.laowu$getActionState() == LaowuActionState.CONFUSED) {
 			return false;
 		}
-		// Already in an active duel (e.g. triggered by Elder Whisper or rival challenge)
 		if (access.laowu$isInDuel()) {
 			return resolveOpponent() != null;
 		}
-		// Spontaneous cat-vs-cat rivalry check when idle, off cooldown, and not peacefully resting in a nest
 		if (access.laowu$getDuelCooldown() > 0 || cat.getTarget() != null
 			|| access.laowu$isRestingInNest() || access.laowu$getRestDesireTicks() > 0) {
 			return false;
@@ -72,20 +75,20 @@ public final class LaowuDuelGoal extends Goal {
 		if (--scanCooldown > 0) {
 			return false;
 		}
-		scanCooldown = 50 + cat.getRandom().nextInt(40);
+		scanCooldown = 45 + cat.getRandom().nextInt(35);
 		return tryInitiateSpontaneousEncounter();
 	}
 
 	@Override
 	public boolean canContinueToUse() {
-		if (cat.isOrderedToSit() || access.laowu$isDeparting() || access.laowu$getRetreatTicks() > 0) {
+		if (cat.isOrderedToSit() || cat.isPassenger() || access.laowu$isCarried() || access.laowu$isDeparting() || access.laowu$getRetreatTicks() > 0) {
 			return false;
 		}
 		if (!access.laowu$isInDuel() || access.laowu$getDuelTicksRemaining() <= 0) {
 			return false;
 		}
 		Cat opponent = resolveOpponent();
-		if (opponent == null || !opponent.isAlive() || ((LaowuCatAccess) opponent).laowu$isDeparting()) {
+		if (opponent == null || !opponent.isAlive() || opponent.isPassenger() || ((LaowuCatAccess) opponent).laowu$isCarried() || ((LaowuCatAccess) opponent).laowu$isDeparting()) {
 			return false;
 		}
 		return cat.distanceToSqr(opponent) <= 324.0;
@@ -101,23 +104,24 @@ public final class LaowuDuelGoal extends Goal {
 		cat.setInSittingPose(false);
 		repathTicks = 0;
 		comboRemaining = 0;
-		chewCooldown = 30;
+		chewCooldown = 35;
 		actionCooldown = 10;
-
-		// Launch one of the 4 iconic fast-jump duel entry animations if not already in one!
-		LaowuActionState cur = access.laowu$getActionState();
-		if (!cur.isDuelEntry()) {
-			LaowuActionState entry = LaowuActionState.randomDuelEntry(cat.getRandom());
-			access.laowu$startAction(entry, entry.defaultDurationTicks());
-		}
-		entryTicks = Math.max(8, access.laowu$getActionTicks());
+		// Stagger initial yowl between the two rivals so they alternate calling "老吴~~~" at each other!
+		yowlCooldown = (cat.getId() & 1) == 0 ? 4 : 26;
+		entryStarted = false;
+		entryTicks = 0;
 		entryImpulseApplied = false;
+
+		if (access.laowu$getStandoffTicks() > 0) {
+			access.laowu$startAction(LaowuActionState.STANDOFF, Math.max(20, access.laowu$getStandoffTicks()));
+		}
 	}
 
 	@Override
 	public void stop() {
 		cat.getNavigation().stop();
 		entryTicks = 0;
+		entryStarted = false;
 		entryImpulseApplied = false;
 		comboRemaining = 0;
 		if (access.laowu$isInDuel() && !canContinueToUse()) {
@@ -133,11 +137,35 @@ public final class LaowuDuelGoal extends Goal {
 			return;
 		}
 
-		cat.getLookControl().setLookAt(opponent, 45.0F, 40.0F);
 		if (actionCooldown > 0) actionCooldown--;
 		if (chewCooldown > 0) chewCooldown--;
+		if (yowlCooldown > 0) yowlCooldown--;
 
-		// Phase 1: Execute dramatic fast-jump entry physics & vocalization
+		// ==================== PHASE 1: Extended Classic Psychological Standoff ====================
+		// Tilted head + averted sidelong glare ("不注视的注视") + alternating long "老吴~~~" yowls + chew-gum!
+		int standoff = access.laowu$getStandoffTicks();
+		if (standoff > 0) {
+			LaowuCombatEvaluator.Assessment preEval = evaluateAgainst(cat, opponent, true);
+			if (preEval.mustYieldDuel()) {
+				access.laowu$endCatDuel(false);
+				((LaowuCatAccess) opponent).laowu$endCatDuel(true);
+				access.laowu$triggerRetreat(opponent, 70);
+				return;
+			}
+			access.laowu$setStandoffTicks(standoff - 1);
+			tickStandoffPhase(opponent, standoff);
+			return;
+		}
+
+		// ==================== PHASE 2: Explosive Fast-Jump Duel Entry ====================
+		if (!entryStarted) {
+			entryStarted = true;
+			LaowuActionState entry = LaowuActionState.randomDuelEntry(cat.getRandom());
+			access.laowu$startAction(entry, entry.defaultDurationTicks());
+			entryTicks = Math.max(10, entry.defaultDurationTicks());
+			entryImpulseApplied = false;
+		}
+		cat.getLookControl().setLookAt(opponent, 45.0F, 40.0F);
 		if (entryTicks > 0) {
 			entryTicks--;
 			if (!entryImpulseApplied && entryTicks <= access.laowu$getActionDuration() - 3) {
@@ -147,67 +175,63 @@ public final class LaowuDuelGoal extends Goal {
 			return;
 		}
 
-		// Phase 2: Real-time weighted tactical evaluation (height delta, HP, hidden Laowu, tamed/home)
+		// ==================== PHASE 3: Multi-Round Paced Cat-Fight ====================
 		LaowuCombatEvaluator.Assessment eval = evaluateAgainst(cat, opponent, true);
 		if (eval.mustYieldDuel() || eval.decision() == LaowuCombatEvaluator.TacticalDecision.RETREAT) {
-			// Defeated or outmatched -> yield cleanly without dying, tuck tail & flee to bound nest!
 			access.laowu$endCatDuel(false);
 			((LaowuCatAccess) opponent).laowu$endCatDuel(true);
-			access.laowu$triggerRetreat(opponent, 65);
-			if (cat.level() instanceof ServerLevel serverLevel) {
-				serverLevel.playSound(null, cat.blockPosition(), LaowuSounds.CAT_HISS, SoundSource.NEUTRAL, 0.9F, 1.18F);
-			}
+			access.laowu$triggerRetreat(opponent, 70);
 			return;
 		}
 
 		int laowu = access.laowu$getLaowuValue();
 		double distSqr = cat.distanceToSqr(opponent);
 
-		// Wait briefly while finishing a chew-gum taunt or hiss animation
+		// Finish active chew-gum or hiss or mid-fight standoff breather before re-engaging
 		LaowuActionState curState = access.laowu$getActionState();
-		if ((curState == LaowuActionState.CHEW_GUM || curState == LaowuActionState.HISS) && access.laowu$getActionTicks() > 4) {
+		if ((curState == LaowuActionState.CHEW_GUM || curState == LaowuActionState.HISS || curState == LaowuActionState.STANDOFF)
+			&& access.laowu$getActionTicks() > 4) {
 			cat.getNavigation().stop();
 			return;
 		}
 
-		// Standoff chew-gum ("嚼口香糖") or intimidation hiss when in balanced/cautious stance!
 		if (eval.decision() == LaowuCombatEvaluator.TacticalDecision.CHEW_STANCE && distSqr >= 4.0 && distSqr <= 30.0) {
 			if (chewCooldown <= 0 && actionCooldown <= 0) {
 				access.laowu$playChewGum(opponent);
-				chewCooldown = 65;
-				actionCooldown = 26;
+				chewCooldown = 70;
+				actionCooldown = 32;
 				return;
 			}
 		} else if (eval.decision() == LaowuCombatEvaluator.TacticalDecision.INTIMIDATE_HISS && distSqr <= 25.0) {
 			if (access.laowu$getHissCooldown() <= 0 && actionCooldown <= 0) {
 				access.laowu$performHiss(opponent, false);
-				actionCooldown = 26;
+				actionCooldown = 28;
 				return;
 			}
 		}
 
-		// Advance toward opponent (or sidestep into optimal melee distance)
 		if (--repathTicks <= 0) {
 			repathTicks = 5;
-			double speed = 1.26 + (laowu / 100.0) * 0.20;
+			double speed = 1.24 + (laowu / 100.0) * 0.18;
 			cat.getNavigation().moveTo(opponent, speed);
 		}
 
 		// Mid-range pounce leap
-		if (actionCooldown <= 0 && cat.onGround() && distSqr >= 7.5 && distSqr <= 26.0 && cat.getRandom().nextFloat() < 0.35F) {
+		if (actionCooldown <= 0 && cat.onGround() && distSqr >= 7.5 && distSqr <= 26.0 && cat.getRandom().nextFloat() < 0.32F) {
 			access.laowu$startAction(LaowuActionState.POUNCE, LaowuActionState.POUNCE.defaultDurationTicks());
 			Vec3 dir = opponent.position().subtract(cat.position());
 			double h = Math.max(0.05, Math.hypot(dir.x, dir.z));
-			cat.setDeltaMovement(dir.x / h * 0.68, 0.38, dir.z / h * 0.68);
+			cat.setDeltaMovement(dir.x / h * 0.65, 0.36, dir.z / h * 0.65);
 			cat.needsSync = true;
 			if (cat.level() instanceof ServerLevel serverLevel) {
-				serverLevel.playSound(null, cat.blockPosition(), LaowuSounds.CAT_POUNCE, SoundSource.NEUTRAL, 0.9F, 0.95F + cat.getRandom().nextFloat() * 0.14F);
+				serverLevel.playSound(null, cat.blockPosition(), LaowuSounds.CAT_POUNCE, SoundSource.NEUTRAL,
+					0.90F, 0.95F + cat.getRandom().nextFloat() * 0.14F);
 			}
-			actionCooldown = 16;
+			actionCooldown = 18;
 			return;
 		}
 
-		// Close-range rapid cat-slap duel exchange + iconic mid-battle chew-gum pause!
+		// Close-range rapid cat-slap exchange + mid-fight chew-gum / standoff breathers!
 		double reachSqr = 5.2;
 		if (distSqr <= reachSqr && actionCooldown <= 0) {
 			LaowuActionState swipe = nextLeftSwipe ? LaowuActionState.SWIPE_LEFT : LaowuActionState.SWIPE_RIGHT;
@@ -216,29 +240,87 @@ public final class LaowuDuelGoal extends Goal {
 			applyNonLethalDuelStrike(opponent, laowu);
 
 			if (comboRemaining <= 0) {
-				comboRemaining = Math.max(0, LaowuTemperament.swipeComboCount(laowu) - 1);
+				comboRemaining = Math.max(0, Math.min(2, LaowuTemperament.swipeComboCount(laowu) - 1));
 			} else {
 				comboRemaining--;
 			}
 
 			if (comboRemaining > 0) {
-				actionCooldown = 6;
+				actionCooldown = 7;
 			} else {
-				// Backstep + 35% chance to break into iconic mid-fight "chewing gum" stare-down!
+				// Backstep to create dramatic breathing room between rounds
 				if (cat.onGround()) {
 					Vec3 away = cat.position().subtract(opponent.position());
 					double h = Math.max(0.05, Math.hypot(away.x, away.z));
-					cat.setDeltaMovement(away.x / h * 0.32, 0.20, away.z / h * 0.32);
+					cat.setDeltaMovement(away.x / h * 0.36, 0.20, away.z / h * 0.36);
 					cat.needsSync = true;
 				}
-				if (chewCooldown <= 0 && cat.getRandom().nextFloat() < 0.38F) {
+				float roll = cat.getRandom().nextFloat();
+				if (chewCooldown <= 0 && roll < 0.36F) {
 					access.laowu$playChewGum(opponent);
-					chewCooldown = 70;
-					actionCooldown = 28;
+					chewCooldown = 75;
+					actionCooldown = 36;
+				} else if (yowlCooldown <= 0 && roll < 0.56F) {
+					// Brief mid-fight "老吴~" standoff breather before round 2!
+					access.laowu$startAction(LaowuActionState.STANDOFF, 30);
+					playStandoffYowl();
+					yowlCooldown = 65;
+					actionCooldown = 32;
 				} else {
-					actionCooldown = Math.max(12, LaowuTemperament.attackCooldownTicks(laowu));
+					actionCooldown = Math.max(16, LaowuTemperament.attackCooldownTicks(laowu) + 5);
 				}
 			}
+		}
+	}
+
+	private void tickStandoffPhase(Cat opponent, int remaining) {
+		Vec3 toOpp = opponent.position().subtract(cat.position());
+		double dist = Math.max(0.1, Math.hypot(toOpp.x, toOpp.z));
+		double nx = toOpp.x / dist;
+		double nz = toOpp.z / dist;
+		// Sideways vector for averted sidelong gaze ("互相不注视的注视") & subtle broadside circling
+		double side = (cat.getId() & 1) == 0 ? 1.0 : -1.0;
+		double px = -nz * side;
+		double pz = nx * side;
+
+		// Aim look control ~32 degrees off-axis from opponent so the cat visibly glares sideways!
+		double lookX = cat.getX() + (nx * 0.80 + px * 0.60) * 4.0;
+		double lookZ = cat.getZ() + (nz * 0.80 + pz * 0.60) * 4.0;
+		cat.getLookControl().setLookAt(lookX, opponent.getEyeY(), lookZ, 22.0F, 22.0F);
+
+		// Keep iconic 2.4 - 3.8 block standoff spacing with tense slow sidestepping
+		if (--repathTicks <= 0) {
+			repathTicks = 12;
+			if (dist > 4.2) {
+				cat.getNavigation().moveTo(opponent.getX() - nx * 2.6, opponent.getY(), opponent.getZ() - nz * 2.6, 0.72);
+			} else if (dist < 1.9) {
+				cat.getNavigation().moveTo(cat.getX() - nx * 1.4 + px * 0.8, cat.getY(), cat.getZ() - nz * 1.4 + pz * 0.8, 0.62);
+			} else {
+				// Tense slow sideways crab-circle step
+				cat.getNavigation().moveTo(cat.getX() + px * 1.1, cat.getY(), cat.getZ() + pz * 1.1, 0.55);
+			}
+		}
+
+		// Keep STANDOFF pose active unless temporarily chewing gum mid-standoff
+		LaowuActionState cur = access.laowu$getActionState();
+		if (cur != LaowuActionState.CHEW_GUM && (cur != LaowuActionState.STANDOFF || access.laowu$getActionTicks() < 8)) {
+			access.laowu$startAction(LaowuActionState.STANDOFF, Math.max(16, remaining));
+		}
+
+		// Alternating long iconic "老吴~~~ / 哇啦哇啦" standoff yowls!
+		if (yowlCooldown <= 0) {
+			playStandoffYowl();
+			yowlCooldown = 48 + cat.getRandom().nextInt(20);
+		} else if (chewCooldown <= 0 && remaining > 24 && remaining < 70 && cat.getRandom().nextFloat() < 0.35F) {
+			access.laowu$playChewGum(opponent);
+			chewCooldown = 60;
+		}
+	}
+
+	private void playStandoffYowl() {
+		if (cat.level() instanceof ServerLevel serverLevel) {
+			serverLevel.playSound(null, cat.blockPosition(), LaowuSounds.CAT_DUEL_YOWL, SoundSource.NEUTRAL,
+				0.96F, 0.94F + cat.getRandom().nextFloat() * 0.14F);
 		}
 	}
 
@@ -250,9 +332,9 @@ public final class LaowuDuelGoal extends Goal {
 		if (cat.getHealth() < cat.getMaxHealth() * 0.45F) {
 			return false;
 		}
-		AABB box = cat.getBoundingBox().inflate(6.5, 3.0, 6.5);
+		AABB box = cat.getBoundingBox().inflate(7.5, 3.0, 7.5);
 		List<Cat> rivals = serverLevel.getEntitiesOfClass(Cat.class, box, other ->
-			other != cat && other.isAlive() && !other.isBaby() && !other.isOrderedToSit()
+			other != cat && other.isAlive() && !other.isBaby() && !other.isOrderedToSit() && !other.isPassenger()
 				&& !((LaowuCatAccess) other).laowu$isDeparting()
 				&& !((LaowuCatAccess) other).laowu$isInDuel()
 				&& ((LaowuCatAccess) other).laowu$getDuelCooldown() <= 0
@@ -263,30 +345,39 @@ public final class LaowuDuelGoal extends Goal {
 		Cat rival = rivals.get(cat.getRandom().nextInt(rivals.size()));
 		LaowuCombatEvaluator.Assessment eval = evaluateAgainst(cat, rival, true);
 
-		// Low-advantage cat confronted by a fierce/high-ground rival spontaneously hisses & retreats!
 		if (eval.decision() == LaowuCombatEvaluator.TacticalDecision.RETREAT) {
 			access.laowu$performHiss(rival, false);
 			access.laowu$triggerRetreat(rival, 45);
 			return false;
 		}
 
-		// Require meaningful XM or strong high-ground advantage so gentle housecats don't brawl nonstop
-		if (selfLaowu < 52 && eval.heightFactor() < 0.14F) {
+		// Owner-aware spontaneous duel probability: same-owner cats rarely brawl; different-owner & wild strays brawl readily!
+		UUID myOwner = cat.getOwnerReference() != null ? cat.getOwnerReference().getUUID() : null;
+		UUID oppOwner = rival.getOwnerReference() != null ? rival.getOwnerReference().getUUID() : null;
+		boolean sameOwner = cat.isTame() && rival.isTame() && myOwner != null && Objects.equals(myOwner, oppOwner);
+		int oppLaowu = ((LaowuCatAccess) rival).laowu$getLaowuValue();
+		float chance = LaowuCombatEvaluator.spontaneousDuelChance(cat.isTame(), rival.isTame(), sameOwner, selfLaowu, oppLaowu);
+
+		// Calm same-owner housemates won't start brawls unless pushed by high ground or extreme XM
+		if (sameOwner && selfLaowu < 72 && eval.heightFactor() < 0.14F) {
 			return false;
 		}
-		if (eval.advantageScore() < 0.05F) {
-			// Mid-range warning chew/hiss without starting a full brawl yet
+		if (!sameOwner && selfLaowu < 42 && eval.heightFactor() < 0.14F) {
+			return false;
+		}
+		if (eval.advantageScore() < 0.02F) {
 			if (access.laowu$getHissCooldown() <= 0 && cat.getRandom().nextFloat() < 0.35F) {
 				access.laowu$performHiss(rival, false);
 			}
 			return false;
 		}
-		if (cat.getRandom().nextFloat() > 0.30F) {
+		if (cat.getRandom().nextFloat() > chance) {
 			return false;
 		}
 
-		access.laowu$startCatDuel(rival, false);
-		((LaowuCatAccess) rival).laowu$startCatDuel(cat, false);
+		int standoff = 88 + cat.getRandom().nextInt(32);
+		access.laowu$startCatDuel(rival, false, standoff);
+		((LaowuCatAccess) rival).laowu$startCatDuel(cat, false, standoff);
 		return true;
 	}
 
@@ -295,22 +386,21 @@ public final class LaowuDuelGoal extends Goal {
 		double h = Math.max(0.05, Math.hypot(toOpp.x, toOpp.z));
 		double nx = toOpp.x / h;
 		double nz = toOpp.z / h;
-		// Perpendicular vector for authentic sideways crab-hop!
 		double side = cat.getRandom().nextBoolean() ? 1.0 : -1.0;
 		double px = -nz * side;
 		double pz = nx * side;
 
 		switch (entryStyle) {
 			case ENTRY_CRAB_HOP -> cat.setDeltaMovement(nx * 0.38 + px * 0.36, 0.36, nz * 0.38 + pz * 0.36);
-			case ENTRY_SPRING_VAULT -> cat.setDeltaMovement(nx * 0.72, 0.48, nz * 0.72);
-			case ENTRY_LOW_DASH -> cat.setDeltaMovement(nx * 0.86, 0.14, nz * 0.86);
+			case ENTRY_SPRING_VAULT -> cat.setDeltaMovement(nx * 0.70, 0.46, nz * 0.70);
+			case ENTRY_LOW_DASH -> cat.setDeltaMovement(nx * 0.84, 0.14, nz * 0.84);
 			case ENTRY_REAR_STRUT -> cat.setDeltaMovement(nx * 0.28, 0.30, nz * 0.28);
 			default -> cat.setDeltaMovement(nx * 0.50, 0.34, nz * 0.50);
 		}
 		cat.needsSync = true;
 		if (cat.level() instanceof ServerLevel serverLevel) {
-			serverLevel.playSound(null, cat.blockPosition(), LaowuSounds.CAT_DUEL_YOWL, SoundSource.NEUTRAL,
-				0.95F, 0.90F + cat.getRandom().nextFloat() * 0.22F);
+			serverLevel.playSound(null, cat.blockPosition(), LaowuSounds.CAT_HISS, SoundSource.NEUTRAL,
+				0.95F, 0.92F + cat.getRandom().nextFloat() * 0.18F);
 			serverLevel.sendParticles(ParticleTypes.CLOUD,
 				cat.getX(), cat.getY() + 0.1, cat.getZ(), 5, 0.18, 0.05, 0.18, 0.04);
 		}
@@ -320,13 +410,13 @@ public final class LaowuDuelGoal extends Goal {
 		if (!(cat.level() instanceof ServerLevel serverLevel) || !access.laowu$isInDuel()) {
 			return;
 		}
-		float raw = 1.6F + (laowu / 100.0F) * 2.2F;
+		// Tuned multi-round duel slap damage (1.05..2.40) so duels play out over 3-6 exciting exchanges!
+		float raw = 1.05F + (laowu / 100.0F) * 1.35F;
 		float safeDamage = LaowuCombatEvaluator.clampNonLethalDuelDamage(
 			opponent.getHealth(), opponent.getMaxHealth(), opponent.isTame(), raw);
 		if (safeDamage > 0.05F) {
 			opponent.hurtServer(serverLevel, cat.damageSources().mobAttack(cat), safeDamage);
 		}
-		// Never allow a duel slap to leak into vanilla retaliation targeting
 		if (opponent.getLastHurtByMob() instanceof Cat) {
 			opponent.setLastHurtByMob(null);
 		}
@@ -338,7 +428,7 @@ public final class LaowuDuelGoal extends Goal {
 
 		Vec3 push = opponent.position().subtract(cat.position());
 		double h = Math.max(0.05, Math.hypot(push.x, push.z));
-		opponent.push(push.x / h * 0.28, 0.16, push.z / h * 0.28);
+		opponent.push(push.x / h * 0.28, 0.15, push.z / h * 0.28);
 		serverLevel.sendParticles(ParticleTypes.CRIT,
 			opponent.getX(), opponent.getY(0.55), opponent.getZ(), 4, 0.22, 0.20, 0.22, 0.04);
 
