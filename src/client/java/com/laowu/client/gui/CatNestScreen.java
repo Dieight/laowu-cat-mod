@@ -1,0 +1,248 @@
+package com.laowu.client.gui;
+
+import com.laowu.LaowuMod;
+import com.laowu.expedition.ConvertTableCompat;
+import com.laowu.expedition.ExpeditionTerrain;
+import com.laowu.expedition.FoodBonusRegistry;
+import com.laowu.expedition.FoodEffect;
+import com.laowu.nest.CatNestMenu;
+import com.laowu.nest.CatNestSyncData;
+import com.laowu.network.LaowuNetworking;
+import java.util.ArrayList;
+import java.util.List;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
+
+/**
+ * Custom 26.4.1 container screen for the Laowu Cat Nest Expedition terminal.
+ */
+public final class CatNestScreen extends AbstractContainerScreen<CatNestMenu> {
+	private static final Identifier TEXTURE = Identifier.fromNamespaceAndPath(LaowuMod.MOD_ID, "textures/gui/cat_nest.png");
+
+	private final List<Button> terrainButtons = new ArrayList<>();
+	private Button actionButton;
+	private int selectedTerrainId;
+
+	public CatNestScreen(CatNestMenu menu, Inventory playerInventory, Component title) {
+		super(menu, playerInventory, title, 248, 216);
+		this.selectedTerrainId = menu.getSelectedTerrainId();
+		this.titleLabelX = 10;
+		this.titleLabelY = 9;
+		this.inventoryLabelX = 44;
+		this.inventoryLabelY = 123;
+	}
+
+	@Override
+	protected void init() {
+		super.init();
+		this.terrainButtons.clear();
+		this.selectedTerrainId = this.menu.getSelectedTerrainId();
+
+		ExpeditionTerrain[] terrains = ExpeditionTerrain.values();
+		for (int i = 0; i < terrains.length; i++) {
+			ExpeditionTerrain terrain = terrains[i];
+			int col = i % 2;
+			int row = i / 2;
+			int bx = this.leftPos + 11 + col * 63;
+			int by = this.topPos + 53 + row * 19;
+			Button btn = Button.builder(Component.translatable(terrain.titleTranslationKey()), b -> {
+				if (!this.menu.isExpeditionActive() && !this.menu.isAwaitingDeparture()) {
+					this.selectedTerrainId = terrain.id();
+					ClientPlayNetworking.send(new LaowuNetworking.NestActionPayload(
+						this.menu.syncData().pos(), LaowuNetworking.ACTION_SELECT_TERRAIN, terrain.id()
+					));
+				}
+			}).bounds(bx, by, 61, 17)
+				.tooltip(Component.translatable(terrain.descTranslationKey()))
+				.build();
+			this.terrainButtons.add(this.addRenderableWidget(btn));
+		}
+
+		this.actionButton = this.addRenderableWidget(Button.builder(
+			Component.translatable("laowu.nest.btn.dispatch"),
+			b -> {
+				boolean busy = this.menu.isExpeditionActive() || this.menu.isAwaitingDeparture();
+				int action = busy ? LaowuNetworking.ACTION_RECALL : LaowuNetworking.ACTION_DISPATCH;
+				ClientPlayNetworking.send(new LaowuNetworking.NestActionPayload(
+					this.menu.syncData().pos(), action, this.selectedTerrainId
+				));
+			}
+		).bounds(this.leftPos + 198, this.topPos + 36, 39, 18).build());
+
+		refreshButtonStates();
+	}
+
+	@Override
+	protected void containerTick() {
+		super.containerTick();
+		if (this.menu.isExpeditionActive() || this.menu.isAwaitingDeparture()) {
+			this.selectedTerrainId = this.menu.getSelectedTerrainId();
+		}
+		refreshButtonStates();
+	}
+
+	private void refreshButtonStates() {
+		boolean busy = this.menu.isExpeditionActive() || this.menu.isAwaitingDeparture();
+		CatNestSyncData data = this.menu.syncData();
+		for (int i = 0; i < this.terrainButtons.size(); i++) {
+			this.terrainButtons.get(i).active = !busy;
+		}
+		if (this.actionButton != null) {
+			if (busy) {
+				this.actionButton.setMessage(Component.translatable("laowu.nest.btn.recall"));
+				this.actionButton.active = true;
+			} else {
+				this.actionButton.setMessage(Component.translatable("laowu.nest.btn.dispatch"));
+				boolean hasFood = FoodBonusRegistry.isAcceptedExpeditionFood(this.menu.getFoodStack());
+				this.actionButton.active = data.hasCandidateCat() && hasFood;
+			}
+		}
+	}
+
+	@Override
+	public void extractBackground(GuiGraphicsExtractor graphics) {
+		super.extractBackground(graphics);
+		graphics.blit(GuiPipeline.TEXTURED, TEXTURE, this.leftPos, this.topPos, 0.0F, 0.0F,
+			this.imageWidth, this.imageHeight, 256, 256);
+
+		CatNestSyncData data = this.menu.syncData();
+		ExpeditionTerrain terrain = ExpeditionTerrain.byId(this.selectedTerrainId);
+
+		// Highlight selected terrain button border in bright amber gold
+		int idx = terrain.id();
+		int col = idx % 2;
+		int row = idx / 2;
+		int hx = this.leftPos + 10 + col * 63;
+		int hy = this.topPos + 52 + row * 19;
+		graphics.fill(hx, hy, hx + 63, hy + 19, terrain.accentColor());
+
+		// Progress bar when expedition is active
+		boolean busy = this.menu.isExpeditionActive() || this.menu.isAwaitingDeparture();
+		if (busy) {
+			int barX = this.leftPos + 12;
+			int barY = this.topPos + 40;
+			int barW = 121;
+			graphics.fill(barX, barY, barX + barW, barY + 8, 0xFF5A4E42);
+			int total = Math.max(1, this.menu.getTotalTicks());
+			int rem = Math.max(0, this.menu.getRemainingTicks());
+			float progress = this.menu.isAwaitingDeparture() ? 0.04F : Math.max(0.0F, Math.min(1.0F, 1.0F - rem / (float) total));
+			int fillW = Math.round((barW - 2) * progress);
+			graphics.fill(barX + 1, barY + 1, barX + 1 + fillW, barY + 7, 0xFFE69B38);
+		} else {
+			// Subtle divider line inside left card
+			graphics.fill(this.leftPos + 12, this.topPos + 48, this.leftPos + 133, this.topPos + 49, 0xFF9A8B78);
+		}
+
+		// Tiny live resonance indicator dot next to keepsake slot if resonant
+		ItemStack keepsake = this.menu.getKeepsakeStack();
+		if (!keepsake.isEmpty() && ConvertTableCompat.isResonantKeepsake(keepsake, terrain)) {
+			graphics.fill(this.leftPos + 176, this.topPos + 35, this.leftPos + 194, this.topPos + 36, 0xFF58D4E8);
+		}
+	}
+
+	@Override
+	protected void extractLabels(GuiGraphicsExtractor graphics) {
+		// Title bar
+		graphics.text(this.font, this.title, this.titleLabelX, this.titleLabelY, 0xFF3A2C20, false);
+
+		CatNestSyncData data = this.menu.syncData();
+		ExpeditionTerrain terrain = ExpeditionTerrain.byId(this.selectedTerrainId);
+
+		// Compact compat badges on right side of header bar
+		int badgeRight = this.imageWidth - 9;
+		if (data.convertTableLoaded()) {
+			Component ct = Component.literal("CT").withStyle(ChatFormatting.DARK_AQUA);
+			int w = this.font.width(ct);
+			graphics.text(this.font, ct, badgeRight - w, 9, 0xFF287488, false);
+			badgeRight -= w + 5;
+		}
+		if (data.farmersDelightLoaded()) {
+			Component fd = Component.literal("FD").withStyle(ChatFormatting.DARK_GREEN);
+			int w = this.font.width(fd);
+			graphics.text(this.font, fd, badgeRight - w, 9, 0xFF2F7A32, false);
+		}
+
+		// Left card: Cat name & hidden-value-derived playful temperament vibe (never raw number!)
+		if (data.hasCandidateCat()) {
+			String rawName = data.catName().isEmpty() ? Component.translatable("laowu.default_cat_name").getString() : data.catName();
+			String vibeStr = data.temperamentKey().isEmpty() ? "" : Component.translatable(data.temperamentKey()).getString();
+			String fitVibe = trimToWidth(vibeStr, 62);
+			int vw = this.font.width(fitVibe);
+			int nameMaxW = Math.max(36, 122 - vw - 4);
+			graphics.text(this.font, trimToWidth(rawName, nameMaxW), 12, 27, 0xFF3B2D20, false);
+			if (!fitVibe.isEmpty()) {
+				graphics.text(this.font, fitVibe, 134 - vw, 27, 0xFF9C4620, false);
+			}
+		} else {
+			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.no_cat_short").getString(), 122), 12, 27, 0xFF8C3A32, false);
+		}
+
+		// Status line / timer below cat header
+		boolean busy = this.menu.isExpeditionActive() || this.menu.isAwaitingDeparture();
+		if (busy) {
+			if (this.menu.isAwaitingDeparture()) {
+				graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.status.departing").getString(), 116), 14, 40, 0xFFFFF8E8, true);
+			} else {
+				int sec = Math.max(0, (this.menu.getRemainingTicks() + 19) / 20);
+				String timeStr = String.format("%d:%02d", sec / 60, sec % 60);
+				graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.status.away", timeStr).getString(), 116), 14, 40, 0xFFFFF8E8, true);
+			}
+		} else {
+			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.status.ready").getString(), 122), 12, 38, 0xFF5A4A3A, false);
+		}
+
+		// Footer inside left card: terrain trait / ConvertTable landform note
+		String footerKey = terrain.hasConvertTableBiosphere() && data.convertTableLoaded()
+			? "laowu.nest.ct_linked." + terrain.convertTableLandform()
+			: terrain.descTranslationKey();
+		Component footer = Component.translatable(footerKey);
+		graphics.text(this.font, trimToWidth(footer.getString(), 122), 12, 113, 0xFF4F4032, false);
+
+		// Right card slot headers centered cleanly above each 18px slot
+		String foodLbl = Component.translatable("laowu.nest.slot.food").getString();
+		String keepLbl = Component.translatable("laowu.nest.slot.keepsake").getString();
+		graphics.text(this.font, foodLbl, 161 - this.font.width(foodLbl) / 2, 26, 0xFF4A3B2D, false);
+		graphics.text(this.font, keepLbl, 185 - this.font.width(keepLbl) / 2, 26, 0xFF4A3B2D, false);
+
+		// Compact live food buff stats in the right sidebar next to 3x3 loot slots (x = 208..239)
+		FoodEffect food = FoodBonusRegistry.resolve(this.menu.getFoodStack());
+		if (food.isValid()) {
+			int speedPct = Math.round((1.0F - food.durationMultiplier()) * 100.0F);
+			String speedTxt = (speedPct >= 0 ? "-" : "+") + Math.abs(speedPct) + "%";
+			graphics.text(this.font, speedTxt, 209, 65, 0xFF286E34, false);
+			graphics.text(this.font, "+" + food.effectiveBonusRolls(terrain) + "x", 209, 77, 0xFF3E4C8A, false);
+			int rarePct = Math.round(food.effectiveRareBonus(terrain) * 100.0F);
+			graphics.text(this.font, "+" + rarePct + "%", 209, 89, 0xFF9C5418, false);
+			if (food.provokeFood()) {
+				graphics.text(this.font, "XM!", 209, 102, 0xFFB82828, false);
+			} else if (food.favoredTerrain() == terrain) {
+				graphics.text(this.font, Component.translatable("laowu.nest.badge.favored"), 209, 102, 0xFF9E6810, false);
+			} else if (food.farmersDelightSpecial()) {
+				graphics.text(this.font, Component.translatable("laowu.nest.badge.delight"), 209, 102, 0xFF2E7838, false);
+			}
+		} else {
+			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.sidebar.empty1").getString(), 29), 209, 74, 0xFF7A6D5E, false);
+			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.sidebar.empty2").getString(), 29), 209, 86, 0xFF7A6D5E, false);
+		}
+	}
+
+	private String trimToWidth(String text, int maxWidth) {
+		if (this.font.width(text) <= maxWidth) {
+			return text;
+		}
+		String ellipsis = "…";
+		String trimmed = text;
+		while (trimmed.length() > 1 && this.font.width(trimmed + ellipsis) > maxWidth) {
+			trimmed = trimmed.substring(0, trimmed.length() - 1);
+		}
+		return trimmed + ellipsis;
+	}
+}

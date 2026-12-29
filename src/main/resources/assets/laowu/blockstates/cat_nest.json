@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "facing=north,nest_state=idle":  { "model": "laowu:block/cat_nest_idle" },
+    "facing=east,nest_state=idle":   { "model": "laowu:block/cat_nest_idle", "y": 90 },
+    "facing=south,nest_state=idle":  { "model": "laowu:block/cat_nest_idle", "y": 180 },
+    "facing=west,nest_state=idle":   { "model": "laowu:block/cat_nest_idle", "y": 270 },
+    "facing=north,nest_state=away":  { "model": "laowu:block/cat_nest_away" },
+    "facing=east,nest_state=away":   { "model": "laowu:block/cat_nest_away", "y": 90 },
+    "facing=south,nest_state=away":  { "model": "laowu:block/cat_nest_away", "y": 180 },
+    "facing=west,nest_state=away":   { "model": "laowu:block/cat_nest_away", "y": 270 },
+    "facing=north,nest_state=ready": { "model": "laowu:block/cat_nest_ready" },
+    "facing=east,nest_state=ready":  { "model": "laowu:block/cat_nest_ready", "y": 90 },
+    "facing=south,nest_state=ready": { "model": "laowu:block/cat_nest_ready", "y": 180 },
+    "facing=west,nest_state=ready":  { "model": "laowu:block/cat_nest_ready", "y": 270 }
+  }
+}

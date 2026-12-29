@@ -1,0 +1,91 @@
+package com.laowu;
+
+import com.laowu.cat.LaowuCatAccess;
+import com.laowu.cat.LaowuTemperament;
+import com.laowu.nest.CatNestBlockEntity;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import java.util.Comparator;
+import java.util.List;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.IntegerArgument;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.animal.feline.Cat;
+import net.minecraft.world.phys.AABB;
+
+/**
+ * Operator/testing commands under {@code /laowu} for verifying hidden Laowu value tiers,
+ * triggering hiss showcases, and fast-forwarding nearby cat nest expeditions.
+ */
+public final class LaowuCommands {
+	private LaowuCommands() {
+	}
+
+	public static void register() {
+		CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
+			dispatcher.register(Commands.literal("laowu")
+				.then(Commands.literal("get").executes(ctx -> {
+					ServerPlayer player = ctx.getSource().getPlayerOrException();
+					Cat cat = findNearestCat(player, 12.0);
+					if (cat == null) {
+						ctx.getSource().sendFailure(Component.literal("附近 12 格内没有猫喵。"));
+						return 0;
+					}
+					int val = ((LaowuCatAccess) cat).laowu$getLaowuValue();
+					LaowuTemperament.Tier tier = LaowuTemperament.tier(val);
+					ctx.getSource().sendSuccess(() -> Component.literal("最近猫猫隐藏老吴值 = " + val + " (")
+						.append(Component.translatable(tier.translationKey())).append(")"), false);
+					return val;
+				}))
+				.then(Commands.literal("set")
+					.then(Commands.argument("value", IntegerArgument.integer(0, 100))
+						.executes(ctx -> {
+							ServerPlayer player = ctx.getSource().getPlayerOrException();
+							Cat cat = findNearestCat(player, 12.0);
+							if (cat == null) {
+								ctx.getSource().sendFailure(Component.literal("附近 12 格内没有猫喵。"));
+								return 0;
+							}
+							int val = IntegerArgumentType.getInteger(ctx, "value");
+							((LaowuCatAccess) cat).laowu$setLaowuValue(val);
+							LaowuTemperament.Tier tier = LaowuTemperament.tier(val);
+							ctx.getSource().sendSuccess(() -> Component.literal("已将最近猫猫的老吴值设为 " + val + " (")
+								.append(Component.translatable(tier.translationKey())).append(")"), true);
+							return val;
+						})))
+				.then(Commands.literal("hiss").executes(ctx -> {
+					ServerPlayer player = ctx.getSource().getPlayerOrException();
+					Cat cat = findNearestCat(player, 12.0);
+					if (cat == null) {
+						ctx.getSource().sendFailure(Component.literal("附近 12 格内没有猫喵。"));
+						return 0;
+					}
+					((LaowuCatAccess) cat).laowu$performHiss(player, true);
+					ctx.getSource().sendSuccess(() -> Component.literal("已触发老吴哈气威慑喵！"), false);
+					return 1;
+				}))
+				.then(Commands.literal("finish_nest").executes(ctx -> {
+					ServerPlayer player = ctx.getSource().getPlayerOrException();
+					BlockPos center = player.blockPosition();
+					for (BlockPos pos : BlockPos.betweenClosed(center.offset(-8, -3, -8), center.offset(8, 3, 8))) {
+						if (player.level().getBlockEntity(pos) instanceof CatNestBlockEntity nest && nest.forceCompleteNow()) {
+							ctx.getSource().sendSuccess(() -> Component.literal("附近猫窝的派遣已立即凯旋结算喵！"), true);
+							return 1;
+						}
+					}
+					ctx.getSource().sendFailure(Component.literal("附近 8 格内没有正在外出派遣的猫窝。"));
+					return 0;
+				}))
+			);
+		});
+	}
+
+	private static Cat findNearestCat(ServerPlayer player, double radius) {
+		AABB box = player.getBoundingBox().inflate(radius);
+		List<Cat> cats = player.level().getEntitiesOfClass(Cat.class, box, Cat::isAlive);
+		cats.sort(Comparator.comparingDouble(player::distanceToSqr));
+		return cats.isEmpty() ? null : cats.getFirst();
+	}
+}

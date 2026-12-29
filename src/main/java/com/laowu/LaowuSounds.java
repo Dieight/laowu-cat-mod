@@ -1,0 +1,27 @@
+package com.laowu;
+
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.sounds.SoundEvent;
+
+public final class LaowuSounds {
+	public static final SoundEvent CAT_HISS = register("entity.laowu.hiss");
+	public static final SoundEvent CAT_GROWL = register("entity.laowu.growl");
+	public static final SoundEvent CAT_SWIPE = register("entity.laowu.swipe");
+	public static final SoundEvent CAT_POUNCE = register("entity.laowu.pounce");
+	public static final SoundEvent CAT_PACK_RUSTLE = register("entity.laowu.pack_rustle");
+	public static final SoundEvent CAT_RETURN_PURR = register("entity.laowu.return_purr");
+
+	private LaowuSounds() {
+	}
+
+	private static SoundEvent register(String path) {
+		Identifier id = Identifier.fromNamespaceAndPath(LaowuMod.MOD_ID, path);
+		return Registry.register(BuiltInRegistries.SOUND_EVENT, id, SoundEvent.createVariableRangeEvent(id));
+	}
+
+	public static void init() {
+		// Trigger class loading to register sound events.
+	}
+}

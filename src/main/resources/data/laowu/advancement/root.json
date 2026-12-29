@@ -1,0 +1,22 @@
+{
+  "display": {
+    "icon": { "id": "laowu:cat_nest" },
+    "title": { "translate": "advancement.laowu.root.title" },
+    "description": { "translate": "advancement.laowu.root.description" },
+    "background": "minecraft:block/oak_planks",
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "craft_nest": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          { "items": "laowu:cat_nest" }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,198 @@
+package com.laowu.cat.ai;
+
+import com.laowu.LaowuSounds;
+import com.laowu.cat.LaowuActionState;
+import com.laowu.cat.LaowuCatAccess;
+import com.laowu.cat.LaowuTemperament;
+import java.util.EnumSet;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.animal.feline.Cat;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Realistic feline melee & pounce combat AI:
+ * - Opening intimidation hiss on fresh aggro
+ * - Crouch-and-pounce leap at 2.6..6.0 blocks
+ * - Rapid alternating left/right paw slap combos at close range, scaled by hidden Laowu value
+ * - Agile feline backstep after finishing a combo
+ */
+public final class LaowuCombatGoal extends Goal {
+	private final Cat cat;
+	private final LaowuCatAccess access;
+	private int attackCooldown;
+	private int pounceCooldown;
+	private int comboRemaining;
+	private boolean nextLeftSwipe = true;
+	private int pounceWindupTicks;
+	private boolean pounceHitApplied;
+	private int engagedTargetId = -1;
+	private int repathTicks;
+
+	public LaowuCombatGoal(Cat cat) {
+		this.cat = cat;
+		this.access = (LaowuCatAccess) cat;
+		this.setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK));
+	}
+
+	@Override
+	public boolean canUse() {
+		if (cat.isOrderedToSit() || cat.isSleeping() || access.laowu$isDeparting()) {
+			return false;
+		}
+		LivingEntity target = cat.getTarget();
+		return target != null && target.isAlive() && !target.isSpectator();
+	}
+
+	@Override
+	public boolean canContinueToUse() {
+		if (cat.isOrderedToSit() || access.laowu$isDeparting()) {
+			return false;
+		}
+		LivingEntity target = cat.getTarget();
+		if (target == null || !target.isAlive() || target.isSpectator()) {
+			return false;
+		}
+		return cat.distanceToSqr(target) < 256.0;
+	}
+
+	@Override
+	public void start() {
+		LivingEntity target = cat.getTarget();
+		if (target != null && target.getId() != engagedTargetId) {
+			engagedTargetId = target.getId();
+			// Open with a brief warning hiss if not already on cooldown
+			if (access.laowu$getHissCooldown() <= 0 && cat.distanceToSqr(target) > 6.0) {
+				access.laowu$performHiss(target, false);
+				attackCooldown = 14;
+			}
+		}
+		repathTicks = 0;
+		pounceWindupTicks = 0;
+		pounceHitApplied = false;
+	}
+
+	@Override
+	public void stop() {
+		cat.getNavigation().stop();
+		comboRemaining = 0;
+		pounceWindupTicks = 0;
+		pounceHitApplied = false;
+	}
+
+	@Override
+	public void tick() {
+		LivingEntity target = cat.getTarget();
+		if (target == null) {
+			return;
+		}
+		cat.getLookControl().setLookAt(target, 35.0F, 35.0F);
+
+		if (attackCooldown > 0) attackCooldown--;
+		if (pounceCooldown > 0) pounceCooldown--;
+
+		int laowu = access.laowu$getLaowuValue();
+		double distSqr = cat.distanceToSqr(target);
+
+		// Handle active pounce wind-up and mid-air leap hit
+		if (pounceWindupTicks > 0) {
+			pounceWindupTicks--;
+			cat.getNavigation().stop();
+			if (pounceWindupTicks == 0) {
+				Vec3 dir = target.position().subtract(cat.position());
+				double horizLen = Math.max(0.01, Math.hypot(dir.x, dir.z));
+				double speed = 0.72 + (laowu / 100.0) * 0.22;
+				cat.setDeltaMovement(dir.x / horizLen * speed, 0.42, dir.z / horizLen * speed);
+				cat.needsSync = true;
+				if (cat.level() instanceof ServerLevel serverLevel) {
+					serverLevel.playSound(null, cat.blockPosition(), LaowuSounds.CAT_POUNCE, SoundSource.NEUTRAL,
+						0.95F, 0.94F + cat.getRandom().nextFloat() * 0.14F);
+				}
+			}
+			return;
+		}
+
+		if (access.laowu$getActionState() == LaowuActionState.POUNCE && !pounceHitApplied && distSqr <= 4.8) {
+			pounceHitApplied = true;
+			applyCatStrike(target, laowu, 1.35F, true);
+			comboRemaining = Math.max(0, LaowuTemperament.swipeComboCount(laowu) - 1);
+			attackCooldown = 6;
+			return;
+		}
+
+		// Navigate swiftly toward target
+		if (--repathTicks <= 0) {
+			repathTicks = 5;
+			double moveSpeed = 1.28 + (laowu / 100.0) * 0.18;
+			cat.getNavigation().moveTo(target, moveSpeed);
+		}
+
+		// Mid-range crouch-and-pounce!
+		if (pounceCooldown <= 0 && attackCooldown <= 0 && cat.onGround() && distSqr >= 6.8 && distSqr <= 34.0) {
+			access.laowu$startAction(LaowuActionState.POUNCE, LaowuActionState.POUNCE.defaultDurationTicks());
+			pounceWindupTicks = 5;
+			pounceHitApplied = false;
+			pounceCooldown = Math.max(55, 110 - laowu / 2);
+			return;
+		}
+
+		// Close-range rapid paw slap combo!
+		double reachSqr = Math.pow(cat.getBbWidth() * 2.0 + target.getBbWidth() + 0.9, 2.0);
+		if (distSqr <= reachSqr && attackCooldown <= 0) {
+			LaowuActionState swipe = nextLeftSwipe ? LaowuActionState.SWIPE_LEFT : LaowuActionState.SWIPE_RIGHT;
+			nextLeftSwipe = !nextLeftSwipe;
+			access.laowu$startAction(swipe, swipe.defaultDurationTicks());
+			applyCatStrike(target, laowu, 1.0F, false);
+
+			if (comboRemaining <= 0) {
+				comboRemaining = LaowuTemperament.swipeComboCount(laowu) - 1;
+			} else {
+				comboRemaining--;
+			}
+
+			if (comboRemaining > 0) {
+				attackCooldown = 5; // Snappy cat-slap follow-up!
+			} else {
+				attackCooldown = LaowuTemperament.attackCooldownTicks(laowu);
+				// Agile feline sidestep/hop back after combo finish
+				if (cat.onGround() && cat.getRandom().nextFloat() < 0.45F) {
+					Vec3 away = cat.position().subtract(target.position()).normalize();
+					cat.setDeltaMovement(away.x * 0.28, 0.18, away.z * 0.28);
+				}
+			}
+		}
+	}
+
+	private void applyCatStrike(LivingEntity target, int laowu, float damageMultiplier, boolean pounce) {
+		if (!(cat.level() instanceof ServerLevel serverLevel)) {
+			return;
+		}
+		float baseDamage = 3.0F + LaowuTemperament.meleeDamageBonus(laowu);
+		float totalDamage = baseDamage * damageMultiplier;
+		boolean hurt = target.hurtServer(serverLevel, cat.damageSources().mobAttack(cat), totalDamage);
+
+		serverLevel.playSound(null, target.blockPosition(), LaowuSounds.CAT_SWIPE, SoundSource.NEUTRAL,
+			pounce ? 1.0F : 0.88F, 0.92F + cat.getRandom().nextFloat() * 0.18F);
+
+		if (hurt) {
+			Vec3 push = target.position().subtract(cat.position());
+			double len = Math.max(0.01, Math.hypot(push.x, push.z));
+			double kb = pounce ? 0.42 : 0.22;
+			target.push(push.x / len * kb, pounce ? 0.22 : 0.10, push.z / len * kb);
+
+			serverLevel.sendParticles(
+				pounce || laowu >= 75 ? ParticleTypes.CRIT : ParticleTypes.SWEEP_ATTACK,
+				target.getX(), target.getY(0.55), target.getZ(),
+				pounce ? 6 : 2, 0.25, 0.25, 0.25, 0.05
+			);
+
+			if (!target.isAlive()) {
+				// Victorious brawl slightly raises hidden Laowu XM value!
+				access.laowu$adjustLaowuValue(2);
+			}
+		}
+	}
+}

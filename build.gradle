@@ -1,0 +1,113 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+	id 'maven-publish'
+}
+
+group = project.group
+version = project.version
+
+base {
+	archivesName = 'laowu-cat-mod'
+}
+
+repositories {
+	mavenCentral()
+}
+
+loom {
+	splitEnvironmentSourceSets()
+
+	mods {
+		"laowu" {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+}
+
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = 'laowu_test'
+		enableGameTests = false
+		enableClientGameTests = true
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+	testImplementation "net.fabricmc:fabric-loader-junit:${project.loader_version}"
+	testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
+}
+
+test {
+	useJUnitPlatform()
+	testLogging {
+		events "passed", "skipped", "failed"
+		showStandardStreams = true
+	}
+}
+
+// Headless-safe defaults for automated client game test verification
+loom.runs.clientGameTest {
+	vmArg '-Djava.awt.headless=true'
+}
+
+tasks.named('runClientGameTest') {
+	doFirst {
+		def options = layout.buildDirectory.file('run/clientGameTest/options.txt').get().asFile
+		options.parentFile.mkdirs()
+		def lines = options.exists() ? options.readLines('UTF-8') : []
+		lines = lines.findAll { !it.startsWith('soundCategory_master:') && !it.startsWith('lang:') }
+		options.setText((lines + ['soundCategory_master:0.0', 'lang:zh_cn']).join('\n') + '\n', 'UTF-8')
+	}
+}
+
+if (providers.gradleProperty('extraTestMods').isPresent()) {
+	dependencies {
+		gametestRuntimeOnly fileTree(dir: providers.gradleProperty('extraTestMods').get(), include: '*.jar')
+	}
+}
+
+if (providers.gradleProperty('testAssets').isPresent()) {
+	tasks.configureEach { task ->
+		if (task.name == 'downloadAssets') task.enabled = false
+	}
+	loom.runs.clientGameTest {
+		programArgs '--assetsDir', file(providers.gradleProperty('testAssets').get()).absolutePath,
+			'--assetIndex', providers.gradleProperty('testAssetIndex').getOrElse('36')
+	}
+}
+
+processResources {
+	def modVersion = project.version
+	inputs.property "version", modVersion
+
+	filesMatching("fabric.mod.json") {
+		expand "version": modVersion
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	options.release = 25
+	options.encoding = 'UTF-8'
+}
+
+java {
+	withSourcesJar()
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+}
+
+jar {
+	def projectName = project.name
+	inputs.property "projectName", projectName
+
+	from("LICENSE") {
+		rename { "${it}_$projectName" }
+	}
+}

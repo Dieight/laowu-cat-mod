@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "laowu",
+  "version": "${version}",
+  "name": "老吴模组 (Laowu Cat Mod)",
+  "description": "重塑原版猫的哈气威慑、战斗动作与隐藏「老吴值」，并新增老吴猫窝派遣系统，软联动农夫乐事与 ConvertTable 生态模组。",
+  "authors": [
+    "Antigravity (@agy)"
+  ],
+  "license": "MIT",
+  "icon": "assets/laowu/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.laowu.LaowuMod"
+    ],
+    "client": [
+      "com.laowu.client.LaowuClientMod"
+    ]
+  },
+  "mixins": [
+    "laowu.mixins.json",
+    {
+      "config": "laowu.client.mixins.json",
+      "environment": "client"
+    }
+  ],
+  "depends": {
+    "fabricloader": ">=0.20.0",
+    "minecraft": "~26.4",
+    "java": ">=25",
+    "fabric-api": "*"
+  },
+  "suggests": {
+    "farmersdelight": "*",
+    "convert_table": "*"
+  }
+}

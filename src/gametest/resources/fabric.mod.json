@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "laowu_test",
+  "version": "1.0.0",
+  "name": "Laowu Cat Mod Client GameTest",
+  "environment": "client",
+  "entrypoints": {
+    "fabric-client-gametest": [
+      "com.laowu.test.LaowuClientGameTest"
+    ]
+  },
+  "depends": {
+    "laowu": "*"
+  }
+}

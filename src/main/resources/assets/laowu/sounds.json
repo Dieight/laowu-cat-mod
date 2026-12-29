@@ -1,0 +1,43 @@
+{
+  "entity.laowu.hiss": {
+    "subtitle": "subtitles.laowu.entity.hiss",
+    "sounds": [
+      { "name": "laowu:entity/laowu/cat_hiss_1", "volume": 0.95, "pitch": 1.0 },
+      { "name": "laowu:entity/laowu/cat_hiss_2", "volume": 1.0, "pitch": 1.0 },
+      { "name": "laowu:entity/laowu/cat_hiss_3", "volume": 1.0, "pitch": 0.98 }
+    ]
+  },
+  "entity.laowu.growl": {
+    "subtitle": "subtitles.laowu.entity.growl",
+    "sounds": [
+      { "name": "laowu:entity/laowu/cat_growl_1", "volume": 0.85, "pitch": 1.0 },
+      { "name": "laowu:entity/laowu/cat_growl_2", "volume": 0.85, "pitch": 0.96 }
+    ]
+  },
+  "entity.laowu.swipe": {
+    "subtitle": "subtitles.laowu.entity.swipe",
+    "sounds": [
+      { "name": "laowu:entity/laowu/cat_swipe_1", "volume": 0.9, "pitch": 1.0 },
+      { "name": "laowu:entity/laowu/cat_swipe_2", "volume": 0.9, "pitch": 1.05 }
+    ]
+  },
+  "entity.laowu.pounce": {
+    "subtitle": "subtitles.laowu.entity.pounce",
+    "sounds": [
+      { "name": "laowu:entity/laowu/cat_pounce_1", "volume": 0.95, "pitch": 1.0 },
+      { "name": "laowu:entity/laowu/cat_pounce_2", "volume": 0.95, "pitch": 0.98 }
+    ]
+  },
+  "entity.laowu.pack_rustle": {
+    "subtitle": "subtitles.laowu.entity.pack_rustle",
+    "sounds": [
+      { "name": "laowu:entity/laowu/cat_pack_rustle", "volume": 0.9, "pitch": 1.0 }
+    ]
+  },
+  "entity.laowu.return_purr": {
+    "subtitle": "subtitles.laowu.entity.return_purr",
+    "sounds": [
+      { "name": "laowu:entity/laowu/cat_return_purr", "volume": 0.95, "pitch": 1.0 }
+    ]
+  }
+}

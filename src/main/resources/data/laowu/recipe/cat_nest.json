@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "SFS",
+    "PWP",
+    "PPP"
+  ],
+  "key": {
+    "P": "#minecraft:planks",
+    "W": "#minecraft:wool",
+    "S": "minecraft:string",
+    "F": "#minecraft:fishes"
+  },
+  "result": {
+    "id": "laowu:cat_nest",
+    "count": 1
+  }
+}
