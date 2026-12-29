@@ -1,8 +1,11 @@
 package com.laowu;
 
 import com.laowu.expedition.ConvertTableCompat;
+import com.laowu.expedition.ExpeditionDataManager;
 import com.laowu.network.LaowuNetworking;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
+import net.minecraft.server.packs.PackType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -16,6 +19,8 @@ public final class LaowuMod implements ModInitializer {
 		LaowuBlocksAndItems.init();
 		LaowuNetworking.registerPayloadsAndServerReceivers();
 		LaowuCommands.register();
+		ResourceLoader.get(PackType.SERVER_DATA)
+			.registerReloadListener(ExpeditionDataManager.RELOAD_ID, new ExpeditionDataManager());
 
 		LOGGER.info("Laowu Cat Mod initialized (Farmer's Delight compat: {}, ConvertTable compat: {})",
 			ConvertTableCompat.isFarmersDelightLoaded(),

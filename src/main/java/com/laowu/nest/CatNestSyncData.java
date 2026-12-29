@@ -16,6 +16,7 @@ public record CatNestSyncData(
 	int selectedTerrainId,
 	int remainingTicks,
 	int totalTicks,
+	int pendingLootCount,
 	boolean hasCandidateCat,
 	String catName,
 	String temperamentKey,
@@ -30,6 +31,7 @@ public record CatNestSyncData(
 				buf.readBlockPos(),
 				buf.readBoolean(),
 				buf.readBoolean(),
+				buf.readVarInt(),
 				buf.readVarInt(),
 				buf.readVarInt(),
 				buf.readVarInt(),
@@ -50,6 +52,7 @@ public record CatNestSyncData(
 			buf.writeVarInt(data.selectedTerrainId);
 			buf.writeVarInt(data.remainingTicks);
 			buf.writeVarInt(data.totalTicks);
+			buf.writeVarInt(data.pendingLootCount);
 			buf.writeBoolean(data.hasCandidateCat);
 			buf.writeUtf(data.catName, 64);
 			buf.writeUtf(data.temperamentKey, 64);

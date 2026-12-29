@@ -42,7 +42,8 @@ public final class CatNestMenu extends AbstractContainerMenu {
 						case 1 -> nest.isAwaitingDeparture() ? 1 : 0;
 						case 2 -> nest.getSelectedTerrainId();
 						case 3 -> nest.getRemainingTicks();
-						case 4 -> openData.totalTicks();
+						case 4 -> nest.getTotalTicks();
+						case 5 -> nest.getPendingLootCount();
 						default -> 0;
 					};
 				}
@@ -53,16 +54,17 @@ public final class CatNestMenu extends AbstractContainerMenu {
 
 				@Override
 				public int getCount() {
-					return 5;
+					return 6;
 				}
 			};
 		} else {
-			this.syncNumbers = new SimpleContainerData(5);
+			this.syncNumbers = new SimpleContainerData(6);
 			this.syncNumbers.set(0, openData.expeditionActive() ? 1 : 0);
 			this.syncNumbers.set(1, openData.awaitingDeparture() ? 1 : 0);
 			this.syncNumbers.set(2, openData.selectedTerrainId());
 			this.syncNumbers.set(3, openData.remainingTicks());
 			this.syncNumbers.set(4, openData.totalTicks());
+			this.syncNumbers.set(5, openData.pendingLootCount());
 		}
 		this.addDataSlots(this.syncNumbers);
 
@@ -119,6 +121,7 @@ public final class CatNestMenu extends AbstractContainerMenu {
 		this.syncNumbers.set(2, updated.selectedTerrainId());
 		this.syncNumbers.set(3, updated.remainingTicks());
 		this.syncNumbers.set(4, updated.totalTicks());
+		this.syncNumbers.set(5, updated.pendingLootCount());
 	}
 
 	public boolean isExpeditionActive() {
@@ -139,6 +142,10 @@ public final class CatNestMenu extends AbstractContainerMenu {
 
 	public int getTotalTicks() {
 		return Math.max(this.syncNumbers.get(4), this.syncData.totalTicks());
+	}
+
+	public int getPendingLootCount() {
+		return this.syncNumbers.get(5);
 	}
 
 	public ItemStack getFoodStack() {

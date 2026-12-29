@@ -35,6 +35,8 @@ public interface LaowuCatAccess {
 
 	void laowu$beginExpeditionDeparture(BlockPos nestPos);
 
+	void laowu$resumeExpeditionDeparture(BlockPos nestPos, int remainingTicks);
+
 	void laowu$cancelDeparture();
 
 	void laowu$performHiss(@Nullable LivingEntity threat, boolean applyKnockback);

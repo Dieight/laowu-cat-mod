@@ -154,10 +154,27 @@ public final class FoodBonusRegistry {
 		return Collections.unmodifiableMap(EXACT_EFFECTS);
 	}
 
-	/** Pure ID lookup for unit tests and direct dispatch lookup. */
+	/** Pure ID lookup in the curated exact table (for unit tests). */
 	@Nullable
 	public static FoodEffect lookupById(String itemId) {
 		return EXACT_EFFECTS.get(itemId);
+	}
+
+	/**
+	 * Resolves a food effect by item ID including tag and {@link DataComponents#FOOD} fallbacks
+	 * (used for legacy save migration when an expedition predated explicit FoodEffect persistence).
+	 */
+	public static FoodEffect resolveById(String itemId) {
+		if (itemId == null || itemId.isEmpty()) {
+			return FoodEffect.NONE;
+		}
+		FoodEffect exact = EXACT_EFFECTS.get(itemId);
+		if (exact != null) {
+			return exact;
+		}
+		return ConvertTableCompat.resolveItem(itemId)
+			.map(item -> resolve(new ItemStack(item, 1)))
+			.orElse(FoodEffect.NONE);
 	}
 
 	public static boolean isProvokeFood(ItemStack stack) {
@@ -205,17 +222,19 @@ public final class FoodBonusRegistry {
 		// Generic fallback for any edible vanilla or third-party mod food via DataComponents.FOOD
 		FoodProperties food = stack.get(DataComponents.FOOD);
 		if (food != null) {
-			int nutrition = food.nutrition();
-			float sat = food.saturation();
-			float score = nutrition + sat;
-			float durMult = Math.max(0.75F, 1.02F - score * 0.012F);
-			int bonusRolls = score >= 14.0F ? 2 : (score >= 7.0F ? 1 : 0);
-			float rareBonus = Math.min(0.22F, score * 0.011F);
-			boolean isFdNamespace = "farmersdelight".equals(id.getNamespace());
-			return new FoodEffect(idStr, durMult, bonusRolls, rareBonus, 0, null, 0.0F,
-				isFdNamespace ? "laowu.food.fd_meal" : "laowu.food.generic", isFdNamespace, false);
+			return fromNutrition(idStr, food.nutrition(), food.saturation(), "farmersdelight".equals(id.getNamespace()));
 		}
 
 		return FoodEffect.NONE;
+	}
+
+	/** Pure nutrition/saturation fallback calculation (shared with unit tests). */
+	public static FoodEffect fromNutrition(String itemId, int nutrition, float saturation, boolean farmersDelightNamespace) {
+		float score = nutrition + saturation;
+		float durMult = Math.max(0.75F, 1.02F - score * 0.012F);
+		int bonusRolls = score >= 14.0F ? 2 : (score >= 7.0F ? 1 : 0);
+		float rareBonus = Math.min(0.22F, score * 0.011F);
+		return new FoodEffect(itemId, durMult, bonusRolls, rareBonus, 0, null, 0.0F,
+			farmersDelightNamespace ? "laowu.food.fd_meal" : "laowu.food.generic", farmersDelightNamespace, false);
 	}
 }

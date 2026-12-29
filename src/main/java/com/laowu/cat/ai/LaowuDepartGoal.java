@@ -30,13 +30,21 @@ public final class LaowuDepartGoal extends Goal {
 	}
 
 	@Override
+	public boolean requiresUpdateEveryTick() {
+		return true;
+	}
+
+	@Override
 	public boolean canUse() {
 		return access.laowu$isDeparting();
 	}
 
 	@Override
 	public void start() {
-		this.departTicks = LaowuActionState.DEPARTING.defaultDurationTicks();
+		int existingTicks = access.laowu$getActionTicks();
+		this.departTicks = existingTicks > 0
+			? Math.min(LaowuActionState.DEPARTING.defaultDurationTicks(), existingTicks)
+			: LaowuActionState.DEPARTING.defaultDurationTicks();
 		cat.setOrderedToSit(false);
 		cat.setInSittingPose(false);
 		cat.setTarget(null);

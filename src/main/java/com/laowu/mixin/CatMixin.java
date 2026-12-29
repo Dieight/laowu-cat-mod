@@ -103,6 +103,9 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		output.putInt("LaowuValue", this.laowu$getLaowuValue());
 		output.putBoolean("LaowuInit", this.laowu$initialized);
 		output.putBoolean("LaowuWearingPack", this.laowu$isWearingPack());
+		boolean departing = this.laowu$isDeparting();
+		output.putBoolean("LaowuDeparting", departing);
+		output.putInt("LaowuDepartTicks", departing ? this.laowu$getActionTicks() : 0);
 		if (this.laowu$boundNestPos != null) {
 			output.putBoolean("LaowuHasNest", true);
 			output.putInt("LaowuNestX", this.laowu$boundNestPos.getX());
@@ -119,7 +122,9 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		if (this.laowu$initialized) {
 			this.laowu$setLaowuValue(input.getIntOr("LaowuValue", 50));
 		}
-		this.laowu$setWearingPack(input.getBooleanOr("LaowuWearingPack", false));
+		boolean wearing = input.getBooleanOr("LaowuWearingPack", false);
+		boolean departing = input.getBooleanOr("LaowuDeparting", false);
+		int departTicks = input.getIntOr("LaowuDepartTicks", 0);
 		if (input.getBooleanOr("LaowuHasNest", false)) {
 			this.laowu$boundNestPos = new BlockPos(
 				input.getIntOr("LaowuNestX", 0),
@@ -128,6 +133,17 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 			);
 		} else {
 			this.laowu$boundNestPos = null;
+		}
+		if (departing && this.laowu$boundNestPos != null) {
+			int restoredTicks = Math.max(4, Math.min(LaowuActionState.DEPARTING.defaultDurationTicks(),
+				departTicks > 0 ? departTicks : 16));
+			this.laowu$setWearingPack(true);
+			this.entityData.set(LAOWU_ACTION, LaowuActionState.DEPARTING.id());
+			this.entityData.set(LAOWU_ACTION_DURATION, LaowuActionState.DEPARTING.defaultDurationTicks());
+			this.entityData.set(LAOWU_ACTION_TICKS, restoredTicks);
+		} else {
+			// Guard: never restore an orphaned backpack if the cat is not actively departing
+			this.laowu$setWearingPack(wearing && departing);
 		}
 	}
 
@@ -154,6 +170,23 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 			if (this.laowu$hissCooldown > 0) {
 				this.laowu$hissCooldown--;
+			}
+
+			// Consistency guard: validate departing/backpack state against bound CatNest
+			if (this.level() instanceof ServerLevel serverLevel) {
+				if (this.laowu$isDeparting()) {
+					if (this.laowu$boundNestPos == null) {
+						this.laowu$cancelDeparture();
+					} else if (serverLevel.isLoaded(this.laowu$boundNestPos)) {
+						if (!(serverLevel.getBlockEntity(this.laowu$boundNestPos) instanceof CatNestBlockEntity nest)
+							|| !nest.isAwaitingCat(this.getUUID())) {
+							this.laowu$cancelDeparture();
+						}
+					}
+				} else if (this.laowu$isWearingPack()) {
+					// Never leave a non-departing cat stuck wearing a pack
+					this.laowu$setWearingPack(false);
+				}
 			}
 
 			int ticks = this.entityData.get(LAOWU_ACTION_TICKS);
@@ -333,6 +366,16 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		if (this.level() instanceof ServerLevel serverLevel) {
 			serverLevel.playSound(null, this.blockPosition(), LaowuSounds.CAT_PACK_RUSTLE, SoundSource.NEUTRAL, 0.95F, 1.0F);
 		}
+	}
+
+	@Override
+	public void laowu$resumeExpeditionDeparture(BlockPos nestPos, int remainingTicks) {
+		this.laowu$setBoundNestPos(nestPos);
+		this.laowu$setWearingPack(true);
+		int clamped = Math.max(4, Math.min(LaowuActionState.DEPARTING.defaultDurationTicks(), remainingTicks));
+		this.entityData.set(LAOWU_ACTION, LaowuActionState.DEPARTING.id());
+		this.entityData.set(LAOWU_ACTION_DURATION, LaowuActionState.DEPARTING.defaultDurationTicks());
+		this.entityData.set(LAOWU_ACTION_TICKS, clamped);
 	}
 
 	@Override

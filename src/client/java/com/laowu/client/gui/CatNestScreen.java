@@ -213,6 +213,7 @@ public final class CatNestScreen extends AbstractContainerScreen<CatNestMenu> {
 		graphics.text(this.font, keepLbl, 185 - this.font.width(keepLbl) / 2, 26, 0xFF4A3B2D, false);
 
 		// Compact live food buff stats in the right sidebar next to 3x3 loot slots (x = 208..239)
+		int pending = this.menu.getPendingLootCount();
 		FoodEffect food = FoodBonusRegistry.resolve(this.menu.getFoodStack());
 		if (food.isValid()) {
 			int speedPct = Math.round((1.0F - food.durationMultiplier()) * 100.0F);
@@ -221,13 +222,18 @@ public final class CatNestScreen extends AbstractContainerScreen<CatNestMenu> {
 			graphics.text(this.font, "+" + food.effectiveBonusRolls(terrain) + "x", 209, 77, 0xFF3E4C8A, false);
 			int rarePct = Math.round(food.effectiveRareBonus(terrain) * 100.0F);
 			graphics.text(this.font, "+" + rarePct + "%", 209, 89, 0xFF9C5418, false);
-			if (food.provokeFood()) {
+			if (pending > 0) {
+				graphics.text(this.font, "+" + pending + "!", 209, 102, 0xFF8C4618, false);
+			} else if (food.provokeFood()) {
 				graphics.text(this.font, "XM!", 209, 102, 0xFFB82828, false);
 			} else if (food.favoredTerrain() == terrain) {
 				graphics.text(this.font, Component.translatable("laowu.nest.badge.favored"), 209, 102, 0xFF9E6810, false);
 			} else if (food.farmersDelightSpecial()) {
 				graphics.text(this.font, Component.translatable("laowu.nest.badge.delight"), 209, 102, 0xFF2E7838, false);
 			}
+		} else if (pending > 0) {
+			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.sidebar.pending").getString(), 29), 209, 74, 0xFF8C4618, false);
+			graphics.text(this.font, "+" + pending, 209, 86, 0xFF8C4618, false);
 		} else {
 			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.sidebar.empty1").getString(), 29), 209, 74, 0xFF7A6D5E, false);
 			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.sidebar.empty2").getString(), 29), 209, 86, 0xFF7A6D5E, false);

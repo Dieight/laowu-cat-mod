@@ -3,9 +3,7 @@ package com.laowu.expedition;
 import com.laowu.LaowuMod;
 import com.laowu.cat.LaowuTemperament;
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
@@ -17,167 +15,15 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Generates terrain-accurate materials, roadside curiosities, Farmer's Delight harvest bonuses,
- * and ConvertTable Frost v0.5 catalysts/slates for a returning cat expedition.
+ * and ConvertTable Frost v0.5 catalysts/slates from datapack-loaded tables in {@link ExpeditionDataManager}.
  */
 public final class ExpeditionLootGenerator {
-	public record LootEntry(String itemId, int minCount, int maxCount, int weight) {
-	}
-
 	public record ExpeditionOutcome(
 		List<ItemStack> loot,
 		List<String> diaryEvents,
 		boolean foundConvertTableCurio,
 		int laowuDeltaApplied
 	) {
-	}
-
-	private static final Map<ExpeditionTerrain, List<LootEntry>> COMMON_POOLS = new EnumMap<>(ExpeditionTerrain.class);
-	private static final Map<ExpeditionTerrain, List<LootEntry>> RARE_POOLS = new EnumMap<>(ExpeditionTerrain.class);
-	private static final List<LootEntry> ROADSIDE_CURIOS = List.of(
-		new LootEntry("minecraft:string", 2, 5, 16),
-		new LootEntry("minecraft:feather", 2, 5, 14),
-		new LootEntry("minecraft:rabbit_foot", 1, 1, 6),
-		new LootEntry("minecraft:phantom_membrane", 1, 2, 5),
-		new LootEntry("minecraft:emerald", 1, 3, 7),
-		new LootEntry("minecraft:name_tag", 1, 1, 3),
-		new LootEntry("minecraft:amethyst_shard", 2, 5, 8),
-		new LootEntry("minecraft:bone", 2, 5, 12),
-		new LootEntry("minecraft:leather", 1, 3, 10),
-		new LootEntry("minecraft:slime_ball", 1, 3, 6)
-	);
-
-	static {
-		// 1) Lowland (mirrors ConvertTable low: plains, forest, taiga, jungle, pale_garden, dappled_forest, dryland)
-		COMMON_POOLS.put(ExpeditionTerrain.LOWLAND, List.of(
-			new LootEntry("minecraft:oak_sapling", 2, 4, 12),
-			new LootEntry("minecraft:birch_sapling", 2, 4, 10),
-			new LootEntry("minecraft:spruce_sapling", 2, 4, 10),
-			new LootEntry("minecraft:dark_oak_sapling", 2, 4, 8),
-			new LootEntry("minecraft:cherry_sapling", 1, 2, 5),
-			new LootEntry("minecraft:pale_oak_sapling", 1, 3, 6),
-			new LootEntry("minecraft:poplar_sapling", 1, 3, 6),       // MC 26.4.1 dappled_forest
-			new LootEntry("minecraft:shelf_mushroom", 1, 3, 6),       // MC 26.4.1 dappled_forest
-			new LootEntry("minecraft:bamboo", 4, 10, 10),
-			new LootEntry("minecraft:cocoa_beans", 2, 5, 8),
-			new LootEntry("minecraft:sweet_berries", 3, 8, 10),
-			new LootEntry("minecraft:brown_mushroom", 2, 5, 9),
-			new LootEntry("minecraft:honeycomb", 1, 3, 7),
-			new LootEntry("minecraft:cactus", 2, 5, 7),
-			new LootEntry("minecraft:terracotta", 4, 10, 7)
-		));
-		RARE_POOLS.put(ExpeditionTerrain.LOWLAND, List.of(
-			new LootEntry("minecraft:pale_moss_block", 2, 5, 10),
-			new LootEntry("minecraft:closed_eyeblossom", 1, 2, 7),
-			new LootEntry("minecraft:sniffer_egg", 1, 1, 2),
-			new LootEntry("minecraft:golden_apple", 1, 1, 6),
-			new LootEntry("minecraft:saddle", 1, 1, 5),
-			new LootEntry("minecraft:honey_bottle", 1, 2, 9)
-		));
-
-		// 2) Highland (mirrors ConvertTable high: ridge, summit, cherry bloom, icy peaks)
-		COMMON_POOLS.put(ExpeditionTerrain.HIGHLAND, List.of(
-			new LootEntry("minecraft:calcite", 4, 10, 12),
-			new LootEntry("minecraft:snow_block", 4, 8, 10),
-			new LootEntry("minecraft:packed_ice", 3, 8, 10),
-			new LootEntry("minecraft:icicle", 2, 5, 9),               // MC 26.4.1 Deep Freeze
-			new LootEntry("minecraft:ice_crystal", 1, 3, 7),          // MC 26.4.1 Deep Freeze
-			new LootEntry("minecraft:cherry_sapling", 1, 3, 9),
-			new LootEntry("minecraft:pink_petals", 3, 8, 9),
-			new LootEntry("minecraft:flint", 3, 7, 9),
-			new LootEntry("minecraft:raw_iron", 2, 6, 10),
-			new LootEntry("minecraft:coal", 4, 10, 10),
-			new LootEntry("minecraft:white_wool", 2, 5, 8)
-		));
-		RARE_POOLS.put(ExpeditionTerrain.HIGHLAND, List.of(
-			new LootEntry("minecraft:blue_ice", 2, 5, 12),
-			new LootEntry("minecraft:emerald", 2, 5, 12),
-			new LootEntry("minecraft:powder_snow_bucket", 1, 1, 6),
-			new LootEntry("minecraft:goat_horn", 1, 1, 5),
-			new LootEntry("minecraft:diamond", 1, 2, 5)
-		));
-
-		// 3) Waterside (mirrors ConvertTable water: river, swamp, mangrove, oceans, coral, mushroom island)
-		COMMON_POOLS.put(ExpeditionTerrain.WATERSIDE, List.of(
-			new LootEntry("minecraft:clay_ball", 6, 14, 12),
-			new LootEntry("minecraft:kelp", 6, 12, 11),
-			new LootEntry("minecraft:sugar_cane", 4, 9, 10),
-			new LootEntry("minecraft:lily_pad", 2, 5, 9),
-			new LootEntry("minecraft:mangrove_propagule", 1, 3, 9),
-			new LootEntry("minecraft:mud", 4, 10, 9),
-			new LootEntry("minecraft:ink_sac", 2, 6, 9),
-			new LootEntry("minecraft:prismarine_shard", 2, 5, 8),
-			new LootEntry("minecraft:sea_pickle", 2, 5, 8),
-			new LootEntry("minecraft:cod", 2, 5, 10),
-			new LootEntry("minecraft:salmon", 2, 5, 10),
-			new LootEntry("minecraft:red_mushroom", 2, 5, 7)
-		));
-		RARE_POOLS.put(ExpeditionTerrain.WATERSIDE, List.of(
-			new LootEntry("minecraft:nautilus_shell", 1, 2, 10),
-			new LootEntry("minecraft:sponge", 1, 1, 5),
-			new LootEntry("minecraft:mycelium", 2, 4, 8),
-			new LootEntry("minecraft:glow_ink_sac", 2, 5, 10),
-			new LootEntry("minecraft:heart_of_the_sea", 1, 1, 2),
-			new LootEntry("minecraft:tube_coral_block", 2, 4, 9)
-		));
-
-		// 4) Cavern (mirrors ConvertTable cave: lush, dripstone, sulfur_caves, ice_caves, deep_dark)
-		COMMON_POOLS.put(ExpeditionTerrain.CAVERN, List.of(
-			new LootEntry("minecraft:moss_block", 4, 9, 11),
-			new LootEntry("minecraft:glow_berries", 3, 7, 10),
-			new LootEntry("minecraft:pointed_dripstone", 3, 8, 10),
-			new LootEntry("minecraft:amethyst_shard", 3, 8, 11),
-			new LootEntry("minecraft:raw_copper", 4, 10, 10),
-			new LootEntry("minecraft:raw_iron", 3, 7, 10),
-			new LootEntry("minecraft:redstone", 5, 12, 10),
-			new LootEntry("minecraft:lapis_lazuli", 4, 9, 9),
-			new LootEntry("minecraft:sulfur", 2, 5, 8),               // MC 26.4.1 sulfur_caves
-			new LootEntry("minecraft:cinnabar", 1, 3, 7),             // MC 26.4.1 sulfur_caves
-			new LootEntry("minecraft:ice_crystal", 1, 3, 8),          // MC 26.4.1 ice_caves
-			new LootEntry("minecraft:sculk", 3, 7, 7)
-		));
-		RARE_POOLS.put(ExpeditionTerrain.CAVERN, List.of(
-			new LootEntry("minecraft:raw_gold", 3, 7, 12),
-			new LootEntry("minecraft:diamond", 1, 3, 8),
-			new LootEntry("minecraft:spore_blossom", 1, 2, 9),
-			new LootEntry("minecraft:echo_shard", 1, 2, 6),
-			new LootEntry("minecraft:small_dripleaf", 2, 4, 9)
-		));
-
-		// 5) Nether (black_gold table synergy: gold nuggets, blackstone, blaze, quartz)
-		COMMON_POOLS.put(ExpeditionTerrain.NETHER, List.of(
-			new LootEntry("minecraft:quartz", 6, 14, 13),
-			new LootEntry("minecraft:glowstone_dust", 4, 10, 11),
-			new LootEntry("minecraft:gold_nugget", 8, 18, 12),
-			new LootEntry("minecraft:blackstone", 6, 14, 11),
-			new LootEntry("minecraft:magma_cream", 2, 4, 9),
-			new LootEntry("minecraft:nether_wart", 3, 7, 10),
-			new LootEntry("minecraft:crimson_fungus", 2, 5, 8),
-			new LootEntry("minecraft:warped_fungus", 2, 5, 8),
-			new LootEntry("minecraft:basalt", 6, 12, 9)
-		));
-		RARE_POOLS.put(ExpeditionTerrain.NETHER, List.of(
-			new LootEntry("minecraft:blaze_rod", 1, 3, 12),
-			new LootEntry("minecraft:ghast_tear", 1, 2, 9),
-			new LootEntry("minecraft:crying_obsidian", 2, 4, 10),
-			new LootEntry("minecraft:gold_ingot", 2, 5, 11),
-			new LootEntry("minecraft:ancient_debris", 1, 1, 2)
-		));
-
-		// 6) The End (end conversion table synergy: chorus fruit, pearls, purpur, shulker)
-		COMMON_POOLS.put(ExpeditionTerrain.THE_END, List.of(
-			new LootEntry("minecraft:chorus_fruit", 4, 10, 15),
-			new LootEntry("minecraft:ender_pearl", 2, 5, 13),
-			new LootEntry("minecraft:end_stone", 6, 14, 11),
-			new LootEntry("minecraft:popped_chorus_fruit", 4, 9, 10),
-			new LootEntry("minecraft:chorus_flower", 1, 2, 7)
-		));
-		RARE_POOLS.put(ExpeditionTerrain.THE_END, List.of(
-			new LootEntry("minecraft:shulker_shell", 1, 2, 10),
-			new LootEntry("minecraft:phantom_membrane", 2, 4, 9),
-			new LootEntry("minecraft:diamond", 1, 3, 8),
-			new LootEntry("minecraft:dragon_breath", 1, 2, 6),
-			new LootEntry("minecraft:end_rod", 2, 4, 9)
-		));
 	}
 
 	private ExpeditionLootGenerator() {
@@ -190,27 +36,28 @@ public final class ExpeditionLootGenerator {
 		@Nullable ItemStack keepsake,
 		RandomSource random
 	) {
+		ExpeditionDataManager.DataSnapshot data = ExpeditionDataManager.current();
+		ExpeditionDataManager.TerrainLootConfig terrainCfg = data.terrainConfig(terrain);
 		List<ItemStack> rawDrops = new ArrayList<>();
 		List<String> events = new ArrayList<>();
 
 		// 1) Core terrain rolls (base 2..3 + food bonusRolls + favored terrain bonus)
 		int baseRolls = 2 + random.nextInt(2) + food.effectiveBonusRolls(terrain);
-		List<LootEntry> commonPool = COMMON_POOLS.getOrDefault(terrain, List.of());
 		for (int i = 0; i < baseRolls; i++) {
-			pickWeighted(commonPool, random).ifPresent(rawDrops::add);
+			pickWeighted(terrainCfg.common(), random).ifPresent(rawDrops::add);
 		}
 
-		// 2) Roadside curiosity roll (always 1, extra chance with higher Laowu or food)
-		pickWeighted(ROADSIDE_CURIOS, random).ifPresent(rawDrops::add);
+		// 2) Roadside curiosity roll (always 1, extra chance with higher food rare bonus)
+		pickWeighted(data.roadsideCurios(), random).ifPresent(rawDrops::add);
 		if (random.nextFloat() < 0.35F + food.effectiveRareBonus(terrain) * 0.5F) {
-			pickWeighted(ROADSIDE_CURIOS, random).ifPresent(rawDrops::add);
+			pickWeighted(data.roadsideCurios(), random).ifPresent(rawDrops::add);
 		}
 
 		// 3) Rare terrain find roll
 		float rareChance = 0.22F + food.effectiveRareBonus(terrain) + LaowuTemperament.expeditionRareBonus(laowuValue);
 		boolean gotRare = false;
 		if (random.nextFloat() < Math.min(0.92F, rareChance)) {
-			Optional<ItemStack> rare = pickWeighted(RARE_POOLS.getOrDefault(terrain, List.of()), random);
+			Optional<ItemStack> rare = pickWeighted(terrainCfg.rare(), random);
 			if (rare.isPresent()) {
 				rawDrops.add(rare.get());
 				gotRare = true;
@@ -218,21 +65,16 @@ public final class ExpeditionLootGenerator {
 		}
 
 		// 4) Optional Farmer's Delight wild-crop souvenir when Farmer's Delight is installed
-		if (ConvertTableCompat.isFarmersDelightLoaded() && terrain == ExpeditionTerrain.LOWLAND && random.nextFloat() < 0.38F) {
-			List<String> fdSeeds = List.of(
-				"farmersdelight:tomato_seeds", "farmersdelight:cabbage_seeds",
-				"farmersdelight:onion", "farmersdelight:rice"
-			);
-			String pick = fdSeeds.get(random.nextInt(fdSeeds.size()));
-			ConvertTableCompat.resolveItem(pick).ifPresent(item -> rawDrops.add(new ItemStack(item, 1 + random.nextInt(2))));
+		if (ConvertTableCompat.isFarmersDelightLoaded()
+			&& !terrainCfg.farmersDelightBonus().isEmpty()
+			&& random.nextFloat() < 0.38F) {
+			pickWeighted(terrainCfg.farmersDelightBonus(), random).ifPresent(rawDrops::add);
 		}
 
-		// 5) ConvertTable Frost v0.5 soft integration:
-		//    - Always allow biome catalyst sample search on Overworld landforms (gives targeted materials even standalone,
-		//      and extra resonant catalyst roll when ConvertTable is installed!)
+		// 5) ConvertTable Frost v0.5 soft integration (100% datapack-driven)
 		boolean convertLoaded = ConvertTableCompat.isConvertTableLoaded();
 		boolean resonantKeepsake = keepsake != null && ConvertTableCompat.isResonantKeepsake(keepsake, terrain);
-		if (terrain.hasConvertTableBiosphere() && (convertLoaded || resonantKeepsake)) {
+		if (!ConvertTableCompat.biomeRecordsFor(terrain).isEmpty() && (convertLoaded || resonantKeepsake)) {
 			ConvertTableCompat.rollBiosphereCatalyst(terrain, random, keepsake).ifPresent(rawDrops::add);
 		}
 
@@ -245,7 +87,7 @@ public final class ExpeditionLootGenerator {
 			foundConvertCurio = true;
 		}
 
-		// 6) Build vivid feline roadside diary events based on food, hidden Laowu value, terrain, and loot!
+		// 6) Build vivid feline roadside diary events
 		if (food.provokeFood()) {
 			events.add("出发前被塞了奇怪的干粮，气得一路炸毛飞机耳狂奔，连路过的怪物都绕道走喵！");
 		} else if (food.farmersDelightSpecial()) {
@@ -273,7 +115,6 @@ public final class ExpeditionLootGenerator {
 			events.add("钻进一处隐蔽角落刨土，尾巴尖扫到了罕见宝物，得意地昂着头全塞进了小包袱！");
 		}
 
-		// Merge identical simple stacks cleanly
 		List<ItemStack> merged = mergeStacks(rawDrops);
 		int laowuDelta = food.laowuDelta() + (terrain == ExpeditionTerrain.NETHER || terrain == ExpeditionTerrain.THE_END ? 3 : 1);
 		return new ExpeditionOutcome(merged, events, foundConvertCurio, laowuDelta);
@@ -290,28 +131,32 @@ public final class ExpeditionLootGenerator {
 		};
 	}
 
-	private static Optional<ItemStack> pickWeighted(List<LootEntry> entries, RandomSource random) {
-		List<LootEntry> valid = new ArrayList<>();
+	private static Optional<ItemStack> pickWeighted(List<ExpeditionDataManager.LootEntry> entries, RandomSource random) {
+		List<ExpeditionDataManager.LootEntry> valid = new ArrayList<>();
 		int totalWeight = 0;
-		for (LootEntry entry : entries) {
+		for (ExpeditionDataManager.LootEntry entry : entries) {
 			Identifier id = Identifier.tryParse(entry.itemId());
 			if (id != null && BuiltInRegistries.ITEM.containsKey(id)) {
-				valid.add(entry);
-				totalWeight += entry.weight();
+				Item item = BuiltInRegistries.ITEM.getValue(id);
+				if (item != Items.AIR) {
+					valid.add(entry);
+					totalWeight += entry.weight();
+				}
 			}
 		}
 		if (valid.isEmpty() || totalWeight <= 0) {
 			return Optional.empty();
 		}
 		int roll = random.nextInt(totalWeight);
-		for (LootEntry entry : valid) {
+		for (ExpeditionDataManager.LootEntry entry : valid) {
 			roll -= entry.weight();
 			if (roll < 0) {
 				Item item = BuiltInRegistries.ITEM.getValue(Identifier.parse(entry.itemId()));
 				if (item == Items.AIR) {
 					return Optional.empty();
 				}
-				int count = entry.minCount() + random.nextInt(Math.max(1, entry.maxCount() - entry.minCount() + 1));
+				int rawCount = entry.minCount() + random.nextInt(Math.max(1, entry.maxCount() - entry.minCount() + 1));
+				int count = Math.min(item.getDefaultMaxStackSize(), Math.max(1, rawCount));
 				return Optional.of(new ItemStack(item, count));
 			}
 		}

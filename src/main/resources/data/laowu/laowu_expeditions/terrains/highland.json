@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "terrain": "highland",
+  "common": [
+    { "item": "minecraft:calcite", "min": 4, "max": 10, "weight": 12 },
+    { "item": "minecraft:snow_block", "min": 4, "max": 8, "weight": 10 },
+    { "item": "minecraft:packed_ice", "min": 3, "max": 8, "weight": 10 },
+    { "item": "minecraft:icicle", "min": 2, "max": 5, "weight": 9 },
+    { "item": "minecraft:ice_crystal", "min": 1, "max": 3, "weight": 7 },
+    { "item": "minecraft:cherry_sapling", "min": 1, "max": 3, "weight": 9 },
+    { "item": "minecraft:pink_petals", "min": 3, "max": 8, "weight": 9 },
+    { "item": "minecraft:flint", "min": 3, "max": 7, "weight": 9 },
+    { "item": "minecraft:raw_iron", "min": 2, "max": 6, "weight": 10 },
+    { "item": "minecraft:coal", "min": 4, "max": 10, "weight": 10 },
+    { "item": "minecraft:white_wool", "min": 2, "max": 5, "weight": 8 }
+  ],
+  "rare": [
+    { "item": "minecraft:blue_ice", "min": 2, "max": 5, "weight": 12 },
+    { "item": "minecraft:emerald", "min": 2, "max": 5, "weight": 12 },
+    { "item": "minecraft:powder_snow_bucket", "min": 1, "max": 1, "weight": 6 },
+    { "item": "minecraft:goat_horn", "min": 1, "max": 1, "weight": 5 },
+    { "item": "minecraft:diamond", "min": 1, "max": 2, "weight": 5 }
+  ]
+}

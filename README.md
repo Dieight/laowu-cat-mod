@@ -20,20 +20,25 @@
   P W P    P = 任意木板 (#minecraft:planks)
   P P P    W = 任意羊毛 (#minecraft:wool)
   ```
-- **交互方式**：
+- **交互与可靠性保障**：
   - 将已驯服的猫带至猫窝 10 格内，**右键猫窝**或**潜行右键猫猫**打开「老吴派遣猫窝」界面。
   - 在「干粮」槽放入任意原版或农夫乐事食物，选择 **6 大探索地形**（沃野林径 / 雪巅霜岭 / 潮汐水岸 / 幽渊矿窟 / 炽焰下界 / 虚空末地），点击**「出发」**。
-  - 猫猫会当场背上 **3D 像素风蓝白花布小包袱（挂着小木棍与小鱼干吊坠）** 欢快小跑离去，猫窝插起小出征旗；倒计时结束自动在猫窝旁安全凯旋，带回地形材料、路途奇珍与一本可右键翻阅的 **《老吴旅途小记》（`laowu:expedition_diary`）**！
-  - 拆除外出中的猫窝会自动紧急召回猫猫并掉落容器内物，绝不丢猫。
+  - 猫猫会当场背上 **3D 像素风蓝白花布小包袱（挂着小木棍与小鱼干吊坠）** 欢快小跑离去，猫窝插起小出征旗；离场途中保存/重载会持久化猫与猫窝状态并无缝衔接完成离场，若中途召回、超时或拆窝则自动卸包并完整退还该份干粮（仅在真正离场时返还碗/瓶容器，绝不丢粮或刷碗）。
+  - 出发时完整持久化当次解析的 `FoodEffect`（原版普通食物如面包与农夫乐事料理在重载后均严格保持与预览一致的真实增益）。
+  - 倒计时结束自动在猫窝旁安全凯旋，优先将 **《老吴旅途小记》（`laowu:expedition_diary`）** 写入 9 格输出槽；若输出槽已满，溢出物品与日记会自动进入猫窝持久化待领缓存队列（`PendingLoot`，日记置顶），腾出空槽自动补入、拆窝时全数安全掉落，绝不落地刷新消失。
 - **漏斗与自动化**：顶面漏斗可投喂干粮；底部/侧面漏斗及 **ConvertTable 连接棒** 可直接从 9 格战利品输出槽抽取战利品，绝不误抽干粮与信物。
 
-### 3. 双模组可选软联动（未安装也能零报错运行）
+### 3. 双模组可选软联动与 100% 数据包驱动
+- **数据包驱动（支持 `/reload` 热重载与第三方数据包覆写）**：
+  - `data/laowu/laowu_expeditions/terrains/{lowland,highland,waterside,cavern,nether,the_end}.json`：六大地形常规、稀有与农夫乐事加成掉落池。
+  - `data/laowu/laowu_expeditions/roadside_curios.json`：路途奇珍表。
+  - `data/laowu/laowu_expeditions/convert_table_frost.json`：严格对照 `GYPp1us/ConvertTable@c0bd756c`（`spec/biosphere/climate_biomes.json`）生成的全量 **57 条群系触媒与四系石板映射**及平衡参数。
 - **农夫乐事（Farmer's Delight Refabricated 26.4.x）**：
   - 精调 40+ 道农夫乐事料理与标签兜底，提供差异化提速、额外收获次数、稀有率与地形特攻（例如香烤鲑鱼/鱼肉炖→水岸顶级丰收，热可可→雪巅抗寒，下界沙拉→下界特攻，发光浆果蛋奶沙司→洞穴寻珍，狗粮→XM 暴走狂奔！）。
-- **ConvertTable & Frost v0.5（雪线协议·人工生态）**：
-  - 4 大主世界地形（沃野林径 / 雪巅霜岭 / 潮汐水岸 / 幽渊矿窟）一一对应 ConvertTable Frost v0.5 的 `low / high / water / cave` 四大场地与 52 种群系触媒池。
-  - 在不消耗的「信物」槽放入目标触媒样本或 ConvertTable 道具（雪祀杖、雪线图录、四系石板等）可触发定向搜寻与灵息共鸣。
-  - 安装 `convert_table` 且喂食优质干粮时，有严格平衡封顶概率（上限 22%，每次至多 1 枚）叼回对应家族石板（`boughbound_reverie`、`stillwater_palimpsest`、`unbroken_cognizance`、`unwrought_facet`）或 0.4.x 风土凝晶（`terroir_crystal`）。
+- **ConvertTable & Frost 生态规格**：
+  - 4 大主世界地形（沃野林径 / 雪巅霜岭 / 潮汐水岸 / 幽渊矿窟）一一对应 `low / high / water / cave` 四大场地与全部 57 条群系触媒池（含低地仙人掌/岩系、高地蕨/木系、水岸安山岩/岩系、洞穴 `minecraft:water_bucket` 等全量对齐）。
+  - 在不消耗的「信物」槽放入目标触媒样本或 ConvertTable 道具（雪祀杖、雪线图录、四系石板等）可触发定向搜寻、精确家族映射与灵息共鸣。
+  - 安装 `convert_table` 且喂食优质干粮（稀有加成 ≥ `+12%`）时，四系石板（`boughbound_reverie`、`stillwater_palimpsest`、`unbroken_cognizance`、`unwrought_facet`，上限 22%，每次至多 1 枚）与高地风土凝晶（`terroir_crystal`）统一遵循同一优质干粮门槛，防止廉价干粮刷取。
 
 ### 4. 资源包覆盖与测试指令
 - 所有音效（`assets/laowu/sounds/entity/laowu/*.ogg`）与贴图（`assets/laowu/textures/...`）均遵循原版标准路径，玩家随时可通过资源包替换真人老吴语音或自定义包袱贴图。
@@ -42,9 +47,12 @@
 ## 构建与验证
 
 ```powershell
-# 运行 JUnit 5 单元测试与打包 JAR
+# 运行 JUnit 5 单元测试（9 项）与打包 JAR
 .\gradlew.bat test build --no-daemon
 
-# 运行 Minecraft 26.4.1 端到端实机渲染 ClientGameTest（自动截屏验证）
+# 运行 Minecraft 26.4.1 端到端实机渲染 ClientGameTest（自动截屏与全量回归验证）
 .\gradlew.bat runClientGameTest --no-daemon
+
+# 复用本机 Minecraft 26.4.1 资源并同载第三方可选联动模组（如 ConvertTable + Farmer's Delight）
+.\gradlew.bat runClientGameTest "-PtestAssets=$env:APPDATA\.minecraft\assets" -PtestAssetIndex=36 "-PextraTestMods=<模组JAR目录>" --no-daemon
 ```

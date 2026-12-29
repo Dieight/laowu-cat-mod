@@ -1,7 +1,6 @@
 package com.laowu.nest;
 
 import com.laowu.LaowuBlocksAndItems;
-import com.laowu.LaowuMod;
 import com.laowu.LaowuSounds;
 import com.laowu.cat.LaowuCatAccess;
 import com.laowu.cat.LaowuTemperament;
@@ -12,7 +11,9 @@ import com.laowu.expedition.ExpeditionTerrain;
 import com.laowu.expedition.FoodBonusRegistry;
 import com.laowu.expedition.FoodEffect;
 import com.laowu.network.LaowuNetworking;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -28,9 +29,11 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.ProblemReporter;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.Containers;
 import net.minecraft.world.WorldlyContainer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.feline.Cat;
@@ -53,6 +56,8 @@ import org.jetbrains.annotations.Nullable;
  * Core block entity for the Laowu Expedition Cat Nest.
  * Implements {@link WorldlyContainer} so hoppers and ConvertTable's Connection Rod can seamlessly
  * extract loot from slots 2..10 while keeping the player's food (slot 0) and keepsake (slot 1) safe.
+ * Persists mid-departure state (for reload recovery or clean ration refund), exact resolved {@link FoodEffect},
+ * and a priority overflow queue ({@code pendingLoot}) so the Expedition Diary and surplus haul are never lost.
  */
 public final class CatNestBlockEntity extends BlockEntity implements WorldlyContainer, ExtendedMenuProvider<CatNestSyncData> {
 	public static final int SLOT_FOOD = 0;
@@ -65,6 +70,8 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 	private static final int[] OUTPUT_SLOTS = new int[]{2, 3, 4, 5, 6, 7, 8, 9, 10};
 
 	private final NonNullList<ItemStack> items = NonNullList.withSize(TOTAL_SLOTS, ItemStack.EMPTY);
+	/** Overflow loot queue (diary always prioritized at index 0) automatically drained into slots 2..10 as space frees up. */
+	private final List<ItemStack> pendingLoot = new ArrayList<>();
 
 	// Expedition state
 	private boolean expeditionActive;
@@ -74,6 +81,8 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 	private int totalTicks;
 	private String activeFoodId = "";
 	private String activeFoodDisplay = "";
+	private FoodEffect activeFoodEffect = FoodEffect.NONE;
+	private ItemStack consumedFoodSnapshot = ItemStack.EMPTY;
 	private int activeCatLaowuValue = 50;
 	private String activeCatName = "";
 	@Nullable
@@ -100,14 +109,29 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			return;
 		}
 
-		// Guard against a departing cat getting stuck or removed before reaching finishDeparture
+		if (!nest.pendingLoot.isEmpty() && nest.drainPendingLoot()) {
+			nest.syncBlockState(serverLevel, pos, state);
+			nest.setChanged();
+		}
+
+		// Mid-departure supervision: resume departing cat after reload, or cleanly cancel + refund on timeout
 		if (nest.awaitingDeparture) {
+			if (nest.departingCatUuid == null) {
+				nest.cancelPendingDepartureAndRefund(serverLevel, null);
+				return;
+			}
+			Entity entity = serverLevel.getEntity(nest.departingCatUuid);
+			if (entity instanceof Cat departingCat && departingCat.isAlive()) {
+				LaowuCatAccess access = (LaowuCatAccess) departingCat;
+				if (!access.laowu$isDeparting()) {
+					// Smoothly re-engage departure walk if chunk/entity reloaded out of sync
+					access.laowu$resumeExpeditionDeparture(pos, Math.min(Math.max(8, nest.departureTimeoutTicks / 2), 30));
+				}
+			}
 			nest.departureTimeoutTicks--;
 			if (nest.departureTimeoutTicks <= 0) {
-				nest.awaitingDeparture = false;
-				nest.departingCatUuid = null;
-				nest.syncBlockState(serverLevel, pos, state);
-				nest.setChanged();
+				nest.cancelPendingDepartureAndRefund(serverLevel, null);
+				return;
 			}
 		}
 
@@ -119,14 +143,15 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 				}
 			}
 			if (nest.remainingTicks <= 0) {
-				nest.completeExpedition(serverLevel, false);
+				nest.completeExpedition(serverLevel, false, serverLevel.getRandom());
 			}
 		}
 	}
 
 	/**
 	 * Attempts to launch an expedition with a nearby tamed cat owned by {@code player},
-	 * consuming 1 food item from {@link #SLOT_FOOD} and keeping {@link #SLOT_KEEPSAKE} untouched.
+	 * consuming 1 food item from {@link #SLOT_FOOD} (with refund snapshot kept until departure finishes)
+	 * and keeping {@link #SLOT_KEEPSAKE} untouched.
 	 */
 	public boolean tryStartExpedition(ServerPlayer player, ExpeditionTerrain terrain) {
 		if (!(this.level instanceof ServerLevel serverLevel)) {
@@ -154,14 +179,12 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		int laowuVal = access.laowu$getLaowuValue();
 		int duration = food.effectiveDurationTicks(terrain, laowuVal, LaowuTemperament.expeditionSpeedMultiplier(laowuVal));
 
-		// Consume 1 ration (returning bowl/bottle container remainder if present)
-		ItemStackTemplate remainder = foodStack.getItem().getCraftingRemainder();
+		// Reserve 1 ration; keep exact 1-item snapshot for clean refund if departure is aborted before cat leaves
+		this.consumedFoodSnapshot = foodStack.copyWithCount(1);
+		this.activeFoodEffect = food;
 		this.activeFoodId = food.foodId();
 		this.activeFoodDisplay = foodStack.getHoverName().getString();
 		foodStack.shrink(1);
-		if (remainder != null) {
-			insertLootOrDrop(serverLevel, remainder.create());
-		}
 
 		this.selectedTerrainId = terrain.id();
 		this.totalTicks = duration;
@@ -171,7 +194,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		this.activeOwnerUuid = player.getUUID();
 		this.departingCatUuid = cat.getUUID();
 		this.awaitingDeparture = true;
-		this.departureTimeoutTicks = 100; // generous 5s window for the 2s walk-off animation
+		this.departureTimeoutTicks = 120; // generous 6s window for the 2s walk-off + any reload
 
 		if (food.provokeFood()) {
 			access.laowu$adjustLaowuValue(food.laowuDelta());
@@ -201,76 +224,139 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		TagValueOutput out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, serverLevel.registryAccess());
 		cat.saveWithoutId(out);
 		this.storedCatNbt = out.buildResult();
+
+		// Now that the cat has truly departed, emit any bowl/bottle container remainder and clear refund snapshot
+		if (!this.consumedFoodSnapshot.isEmpty()) {
+			ItemStackTemplate remainder = this.consumedFoodSnapshot.getItem().getCraftingRemainder();
+			if (remainder != null) {
+				deliverToOutputOrPending(remainder.create(), false);
+			}
+			this.consumedFoodSnapshot = ItemStack.EMPTY;
+		}
+
 		this.awaitingDeparture = false;
 		this.departingCatUuid = null;
+		this.departureTimeoutTicks = 0;
 		this.expeditionActive = true;
 		syncBlockState(serverLevel, this.worldPosition, this.getBlockState());
 		setChanged();
 		return true;
 	}
 
+	public boolean isAwaitingCat(UUID catUuid) {
+		return this.awaitingDeparture && this.departingCatUuid != null && this.departingCatUuid.equals(catUuid);
+	}
+
 	/**
-	 * Recalls the cat early (no expedition loot, but returns the cat safely immediately).
+	 * Cleanly cancels an incomplete mid-walk departure: unpacks the cat (if present),
+	 * refunds the reserved ration back into the nest (never duplicating bowls or rewards), and resets idle state.
+	 */
+	private void cancelPendingDepartureAndRefund(ServerLevel serverLevel, @Nullable ServerPlayer requester) {
+		if (this.departingCatUuid != null && serverLevel.getEntity(this.departingCatUuid) instanceof Cat departing) {
+			((LaowuCatAccess) departing).laowu$cancelDeparture();
+		}
+		if (!this.consumedFoodSnapshot.isEmpty()) {
+			refundFoodToNest(serverLevel, this.consumedFoodSnapshot);
+			this.consumedFoodSnapshot = ItemStack.EMPTY;
+		}
+		this.awaitingDeparture = false;
+		this.departingCatUuid = null;
+		this.departureTimeoutTicks = 0;
+		this.remainingTicks = 0;
+		this.totalTicks = 0;
+		this.activeFoodEffect = FoodEffect.NONE;
+		this.activeFoodId = "";
+		this.activeFoodDisplay = "";
+		syncBlockState(serverLevel, this.worldPosition, this.getBlockState());
+		setChanged();
+		if (requester != null) {
+			LaowuNetworking.syncNestToPlayer(requester, createSyncData());
+			requester.sendOverlayMessage(Component.translatable("laowu.nest.msg.recalled", this.activeCatName).withStyle(ChatFormatting.YELLOW));
+		}
+	}
+
+	private void refundFoodToNest(ServerLevel serverLevel, ItemStack foodToRefund) {
+		if (foodToRefund.isEmpty()) {
+			return;
+		}
+		ItemStack remaining = foodToRefund.copy();
+		ItemStack slotFood = this.items.get(SLOT_FOOD);
+		if (slotFood.isEmpty()) {
+			this.items.set(SLOT_FOOD, remaining);
+			return;
+		}
+		if (ItemStack.isSameItemSameComponents(slotFood, remaining) && slotFood.getCount() < slotFood.getMaxStackSize()) {
+			int move = Math.min(remaining.getCount(), slotFood.getMaxStackSize() - slotFood.getCount());
+			slotFood.grow(move);
+			remaining.shrink(move);
+		}
+		if (!remaining.isEmpty()) {
+			deliverToOutputOrPending(remaining, false);
+		}
+	}
+
+	/**
+	 * Recalls the cat early (no expedition loot; if still walking out, also refunds the unconsumed ration).
 	 */
 	public boolean recallEarly(@Nullable ServerPlayer requester) {
 		if (!(this.level instanceof ServerLevel serverLevel)) {
 			return false;
 		}
-		if (this.awaitingDeparture && this.departingCatUuid != null) {
-			if (serverLevel.getEntity(this.departingCatUuid) instanceof Cat departing) {
-				((LaowuCatAccess) departing).laowu$cancelDeparture();
-			}
-			this.awaitingDeparture = false;
-			this.departingCatUuid = null;
-			syncBlockState(serverLevel, this.worldPosition, this.getBlockState());
-			setChanged();
-			if (requester != null) {
-				LaowuNetworking.syncNestToPlayer(requester, createSyncData());
-			}
+		if (this.awaitingDeparture) {
+			cancelPendingDepartureAndRefund(serverLevel, requester);
 			return true;
 		}
 		if (!this.expeditionActive) {
 			return false;
 		}
-		completeExpedition(serverLevel, true);
+		completeExpedition(serverLevel, true, serverLevel.getRandom());
 		if (requester != null) {
 			LaowuNetworking.syncNestToPlayer(requester, createSyncData());
 		}
 		return true;
 	}
 
-	/** Forces immediate completion (for testing and /laowu finish_nest command). */
+	/** Forces immediate completion using the level's random source (for /laowu finish_nest command). */
 	public boolean forceCompleteNow() {
+		if (!(this.level instanceof ServerLevel serverLevel)) {
+			return false;
+		}
+		return forceCompleteNow(serverLevel.getRandom());
+	}
+
+	/** Forces immediate completion with an explicit {@link RandomSource} (for deterministic regression tests). */
+	public boolean forceCompleteNow(RandomSource random) {
 		if (!(this.level instanceof ServerLevel serverLevel)) {
 			return false;
 		}
 		if (this.awaitingDeparture && this.departingCatUuid != null) {
 			if (serverLevel.getEntity(this.departingCatUuid) instanceof Cat departing) {
 				acceptDepartingCat(departing);
-				departing.remove(net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+				departing.remove(Entity.RemovalReason.DISCARDED);
 			}
 		}
 		if (!this.expeditionActive) {
 			return false;
 		}
-		completeExpedition(serverLevel, false);
+		completeExpedition(serverLevel, false, random);
 		return true;
 	}
 
-	private void completeExpedition(ServerLevel serverLevel, boolean cancelledEarly) {
+	private void completeExpedition(ServerLevel serverLevel, boolean cancelledEarly, RandomSource random) {
 		ExpeditionTerrain terrain = ExpeditionTerrain.byId(this.selectedTerrainId);
-		FoodEffect food = FoodBonusRegistry.lookupById(this.activeFoodId);
-		if (food == null) {
-			food = new FoodEffect(this.activeFoodId, 0.9F, 1, 0.08F, 0, null, 0.0F, "laowu.food.generic", false, false);
+		FoodEffect food = this.activeFoodEffect.isValid()
+			? this.activeFoodEffect
+			: FoodBonusRegistry.resolveById(this.activeFoodId);
+		if (!food.isValid()) {
+			food = FoodEffect.NONE;
 		}
 
 		ExpeditionLootGenerator.ExpeditionOutcome outcome = null;
 		if (!cancelledEarly) {
 			ItemStack keepsake = this.items.get(SLOT_KEEPSAKE);
-			outcome = ExpeditionLootGenerator.generate(terrain, food, this.activeCatLaowuValue, keepsake, serverLevel.getRandom());
-			for (ItemStack drop : outcome.loot()) {
-				insertLootOrDrop(serverLevel, drop);
-			}
+			outcome = ExpeditionLootGenerator.generate(terrain, food, this.activeCatLaowuValue, keepsake, random);
+
+			// Build diary and prioritize placing it into output slots FIRST (or index 0 of pendingLoot if full)
 			ItemStack diary = ExpeditionDiaryBuilder.createDiary(
 				this.activeCatName,
 				this.activeCatLaowuValue,
@@ -278,7 +364,12 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 				this.activeFoodDisplay.isEmpty() ? "小干粮" : this.activeFoodDisplay,
 				outcome
 			);
-			insertLootOrDrop(serverLevel, diary);
+			deliverToOutputOrPending(diary, true);
+
+			for (ItemStack drop : outcome.loot()) {
+				deliverToOutputOrPending(drop, false);
+			}
+			drainPendingLoot();
 			this.lastDiarySummary = outcome.diaryEvents().isEmpty() ? "" : outcome.diaryEvents().get(outcome.diaryEvents().size() - 1);
 		}
 
@@ -308,6 +399,9 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		this.totalTicks = 0;
 		this.storedCatNbt = null;
 		this.departingCatUuid = null;
+		this.departureTimeoutTicks = 0;
+		this.consumedFoodSnapshot = ItemStack.EMPTY;
+		this.activeFoodEffect = FoodEffect.NONE;
 		syncBlockState(serverLevel, this.worldPosition, this.getBlockState());
 		setChanged();
 	}
@@ -340,11 +434,42 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		return cat;
 	}
 
-	private void insertLootOrDrop(ServerLevel serverLevel, ItemStack stack) {
+	/**
+	 * Attempts to insert {@code stack} into output slots 2..10; any overflow is queued inside {@link #pendingLoot}
+	 * (with priority items like the Expedition Diary placed at the head) so nothing is dropped on the floor to despawn.
+	 */
+	private void deliverToOutputOrPending(ItemStack stack, boolean highPriority) {
 		if (stack.isEmpty()) {
 			return;
 		}
-		ItemStack remaining = stack.copy();
+		ItemStack remaining = tryInsertIntoOutputSlots(stack.copy());
+		if (remaining.isEmpty()) {
+			return;
+		}
+		if (highPriority) {
+			this.pendingLoot.addFirst(remaining);
+			return;
+		}
+		// Merge into existing pending stacks when identical
+		for (ItemStack queued : this.pendingLoot) {
+			if (ItemStack.isSameItemSameComponents(queued, remaining) && queued.getCount() < queued.getMaxStackSize()) {
+				int move = Math.min(remaining.getCount(), queued.getMaxStackSize() - queued.getCount());
+				queued.grow(move);
+				remaining.shrink(move);
+				if (remaining.isEmpty()) {
+					return;
+				}
+			}
+		}
+		if (!remaining.isEmpty()) {
+			this.pendingLoot.add(remaining);
+		}
+	}
+
+	private ItemStack tryInsertIntoOutputSlots(ItemStack remaining) {
+		if (remaining.isEmpty()) {
+			return ItemStack.EMPTY;
+		}
 		// Pass 1: stack onto matching items in loot slots 2..10
 		for (int i = LOOT_START; i < TOTAL_SLOTS; i++) {
 			ItemStack existing = this.items.get(i);
@@ -354,7 +479,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 				existing.grow(move);
 				remaining.shrink(move);
 				if (remaining.isEmpty()) {
-					return;
+					return ItemStack.EMPTY;
 				}
 			}
 		}
@@ -362,16 +487,44 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		for (int i = LOOT_START; i < TOTAL_SLOTS; i++) {
 			if (this.items.get(i).isEmpty()) {
 				this.items.set(i, remaining);
-				return;
+				return ItemStack.EMPTY;
 			}
 		}
-		// Overflow safety: drop gently above the nest so items are never lost!
-		Containers.dropItemStack(serverLevel,
-			this.worldPosition.getX() + 0.5, this.worldPosition.getY() + 0.7, this.worldPosition.getZ() + 0.5,
-			remaining);
+		return remaining;
+	}
+
+	/** Moves queued items from {@link #pendingLoot} into newly vacated output slots 2..10 (diary first). */
+	public boolean drainPendingLoot() {
+		if (this.pendingLoot.isEmpty()) {
+			return false;
+		}
+		boolean movedAny = false;
+		Iterator<ItemStack> it = this.pendingLoot.iterator();
+		while (it.hasNext()) {
+			ItemStack queued = it.next();
+			if (queued.isEmpty()) {
+				it.remove();
+				continue;
+			}
+			int before = queued.getCount();
+			ItemStack leftover = tryInsertIntoOutputSlots(queued);
+			if (leftover.isEmpty()) {
+				it.remove();
+				movedAny = true;
+			} else if (leftover.getCount() < before) {
+				movedAny = true;
+			} else {
+				// Output slots are currently completely full for this item; keep scanning in case a stackable item fits
+				continue;
+			}
+		}
+		return movedAny;
 	}
 
 	public boolean hasLootWaiting() {
+		if (!this.pendingLoot.isEmpty()) {
+			return true;
+		}
 		for (int i = LOOT_START; i < TOTAL_SLOTS; i++) {
 			if (!this.items.get(i).isEmpty()) {
 				return true;
@@ -478,6 +631,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			this.selectedTerrainId,
 			this.remainingTicks,
 			this.totalTicks,
+			this.pendingLoot.size(),
 			hasCat,
 			displayName == null ? "" : displayName,
 			tempKey,
@@ -489,12 +643,20 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 
 	@Override
 	public void preRemoveSideEffects(BlockPos pos, BlockState state) {
-		// Safety guarantee: breaking a nest NEVER loses an away cat or stored loot!
+		// Safety guarantee: breaking a nest NEVER loses an away cat, reserved ration, or queued overflow loot!
 		if (this.level instanceof ServerLevel serverLevel) {
-			if (this.expeditionActive || this.awaitingDeparture) {
+			if (this.awaitingDeparture) {
+				cancelPendingDepartureAndRefund(serverLevel, null);
+			} else if (this.expeditionActive) {
 				recallEarly(null);
 			}
 			Containers.dropContents(serverLevel, pos, this);
+			for (ItemStack queued : this.pendingLoot) {
+				if (!queued.isEmpty()) {
+					Containers.dropItemStack(serverLevel, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, queued);
+				}
+			}
+			this.pendingLoot.clear();
 		}
 		super.preRemoveSideEffects(pos, state);
 	}
@@ -504,19 +666,38 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		super.saveAdditional(output);
 		ContainerHelper.saveAllItems(output, this.items);
 		output.putBoolean("ExpeditionActive", this.expeditionActive);
+		output.putBoolean("AwaitingDeparture", this.awaitingDeparture);
+		output.putInt("DepartureTimeoutTicks", this.departureTimeoutTicks);
 		output.putInt("SelectedTerrain", this.selectedTerrainId);
 		output.putInt("RemainingTicks", this.remainingTicks);
 		output.putInt("TotalTicks", this.totalTicks);
 		output.putString("ActiveFoodId", this.activeFoodId);
 		output.putString("ActiveFoodDisplay", this.activeFoodDisplay);
+		if (this.activeFoodEffect.isValid()) {
+			this.activeFoodEffect.save(output.child("ActiveFoodEffect"));
+		}
+		if (!this.consumedFoodSnapshot.isEmpty()) {
+			output.store("ConsumedFoodSnapshot", ItemStack.CODEC, this.consumedFoodSnapshot);
+		}
 		output.putInt("ActiveCatLaowu", this.activeCatLaowuValue);
 		output.putString("ActiveCatName", this.activeCatName);
 		output.putString("LastDiarySummary", this.lastDiarySummary);
 		if (this.activeOwnerUuid != null) {
 			output.putString("ActiveOwnerUuid", this.activeOwnerUuid.toString());
 		}
+		if (this.departingCatUuid != null) {
+			output.putString("DepartingCatUuid", this.departingCatUuid.toString());
+		}
 		if (this.storedCatNbt != null) {
 			output.store("StoredCatNbt", CompoundTag.CODEC, this.storedCatNbt);
+		}
+		if (!this.pendingLoot.isEmpty()) {
+			ValueOutput.TypedOutputList<ItemStack> pendingOut = output.list("PendingLoot", ItemStack.CODEC);
+			for (ItemStack stack : this.pendingLoot) {
+				if (!stack.isEmpty()) {
+					pendingOut.add(stack);
+				}
+			}
 		}
 	}
 
@@ -526,27 +707,46 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		this.items.clear();
 		ContainerHelper.loadAllItems(input, this.items);
 		this.expeditionActive = input.getBooleanOr("ExpeditionActive", false);
+		this.awaitingDeparture = input.getBooleanOr("AwaitingDeparture", false);
+		this.departureTimeoutTicks = input.getIntOr("DepartureTimeoutTicks", 0);
 		this.selectedTerrainId = input.getIntOr("SelectedTerrain", ExpeditionTerrain.LOWLAND.id());
 		this.remainingTicks = input.getIntOr("RemainingTicks", 0);
 		this.totalTicks = input.getIntOr("TotalTicks", 0);
 		this.activeFoodId = input.getStringOr("ActiveFoodId", "");
 		this.activeFoodDisplay = input.getStringOr("ActiveFoodDisplay", "");
+		Optional<ValueInput> foodChild = input.child("ActiveFoodEffect");
+		if (foodChild.isPresent()) {
+			this.activeFoodEffect = FoodEffect.load(foodChild.get());
+		} else {
+			this.activeFoodEffect = FoodBonusRegistry.resolveById(this.activeFoodId);
+		}
+		this.consumedFoodSnapshot = input.read("ConsumedFoodSnapshot", ItemStack.CODEC).orElse(ItemStack.EMPTY);
 		this.activeCatLaowuValue = input.getIntOr("ActiveCatLaowu", 50);
 		this.activeCatName = input.getStringOr("ActiveCatName", "");
 		this.lastDiarySummary = input.getStringOr("LastDiarySummary", "");
-		String ownerStr = input.getStringOr("ActiveOwnerUuid", "");
-		if (!ownerStr.isEmpty()) {
-			try {
-				this.activeOwnerUuid = UUID.fromString(ownerStr);
-			} catch (IllegalArgumentException ignored) {
-				this.activeOwnerUuid = null;
+
+		this.activeOwnerUuid = parseUuid(input.getStringOr("ActiveOwnerUuid", ""));
+		this.departingCatUuid = parseUuid(input.getStringOr("DepartingCatUuid", ""));
+		this.storedCatNbt = input.read("StoredCatNbt", CompoundTag.CODEC).orElse(null);
+
+		this.pendingLoot.clear();
+		for (ItemStack queued : input.listOrEmpty("PendingLoot", ItemStack.CODEC)) {
+			if (!queued.isEmpty()) {
+				this.pendingLoot.add(queued);
 			}
-		} else {
-			this.activeOwnerUuid = null;
 		}
-		Optional<CompoundTag> nbt = input.read("StoredCatNbt", CompoundTag.CODEC);
-		this.storedCatNbt = nbt.orElse(null);
-		this.awaitingDeparture = false;
+	}
+
+	@Nullable
+	private static UUID parseUuid(String raw) {
+		if (raw == null || raw.isEmpty()) {
+			return null;
+		}
+		try {
+			return UUID.fromString(raw);
+		} catch (IllegalArgumentException ignored) {
+			return null;
+		}
 	}
 
 	// ======================== ExtendedMenuProvider ========================
@@ -596,7 +796,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 				return false;
 			}
 		}
-		return true;
+		return this.pendingLoot.isEmpty();
 	}
 
 	@Override
@@ -608,6 +808,9 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 	public ItemStack removeItem(int slot, int amount) {
 		ItemStack removed = ContainerHelper.removeItem(this.items, slot, amount);
 		if (!removed.isEmpty()) {
+			if (slot >= LOOT_START && slot < TOTAL_SLOTS) {
+				drainPendingLoot();
+			}
 			setChanged();
 			if (this.level != null && !this.level.isClientSide()) {
 				syncBlockState(this.level, this.worldPosition, this.getBlockState());
@@ -618,7 +821,11 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 
 	@Override
 	public ItemStack removeItemNoUpdate(int slot) {
-		return ContainerHelper.takeItem(this.items, slot);
+		ItemStack taken = ContainerHelper.takeItem(this.items, slot);
+		if (!taken.isEmpty() && slot >= LOOT_START && slot < TOTAL_SLOTS) {
+			drainPendingLoot();
+		}
+		return taken;
 	}
 
 	@Override
@@ -626,6 +833,9 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		this.items.set(slot, stack);
 		if (stack.getCount() > this.getMaxStackSize()) {
 			stack.setCount(this.getMaxStackSize());
+		}
+		if (stack.isEmpty() && slot >= LOOT_START && slot < TOTAL_SLOTS) {
+			drainPendingLoot();
 		}
 		setChanged();
 		if (this.level != null && !this.level.isClientSide()) {
@@ -644,6 +854,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 	@Override
 	public void clearContent() {
 		this.items.clear();
+		this.pendingLoot.clear();
 		setChanged();
 	}
 
@@ -659,7 +870,23 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		return remainingTicks;
 	}
 
+	public int getTotalTicks() {
+		return totalTicks;
+	}
+
 	public int getSelectedTerrainId() {
 		return selectedTerrainId;
+	}
+
+	public int getPendingLootCount() {
+		return pendingLoot.size();
+	}
+
+	public FoodEffect getActiveFoodEffect() {
+		return activeFoodEffect;
+	}
+
+	public @Nullable UUID getDepartingCatUuid() {
+		return departingCatUuid;
 	}
 }

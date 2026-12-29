@@ -1,0 +1,440 @@
+{
+  "schema_version": 1,
+  "source_spec": "GYPp1us/ConvertTable@c0bd756c spec/biosphere/climate_biomes.json",
+  "min_rare_bonus_for_curio": 0.12,
+  "max_slate_chance": 0.22,
+  "base_slate_chance": 0.04,
+  "slate_rare_scale": 0.28,
+  "slate_laowu_scale": 0.04,
+  "artifact_resonance_bonus": 0.06,
+  "terroir_crystal_item": "convert_table:terroir_crystal",
+  "terroir_crystal_base_chance": 0.08,
+  "terroir_crystal_rare_scale": 0.2,
+  "slates": {
+    "wood": "convert_table:boughbound_reverie",
+    "water": "convert_table:stillwater_palimpsest",
+    "open": "convert_table:unbroken_cognizance",
+    "rock": "convert_table:unwrought_facet"
+  },
+  "resonant_keepsakes": [
+    "convert_table:boughbound_reverie",
+    "convert_table:stillwater_palimpsest",
+    "convert_table:unbroken_cognizance",
+    "convert_table:unwrought_facet",
+    "convert_table:terroir_crystal",
+    "convert_table:quaestio_kytiai",
+    "convert_table:snow_rite_staff",
+    "convert_table:arcanum_valama",
+    "convert_table:intuitus_oguna",
+    "convert_table:connection_rod"
+  ],
+  "biomes_by_terrain": {
+    "lowland": [
+      {
+        "biome": "minecraft:plains",
+        "pool": "meadow",
+        "catalyst": "minecraft:wheat_seeds",
+        "slate": "open",
+        "label": "平原"
+      },
+      {
+        "biome": "minecraft:sunflower_plains",
+        "pool": "meadow",
+        "catalyst": "minecraft:yellow_dye",
+        "slate": "open",
+        "label": "向日葵平原"
+      },
+      {
+        "biome": "minecraft:flower_forest",
+        "pool": "meadow",
+        "catalyst": "minecraft:oxeye_daisy",
+        "slate": "open",
+        "label": "繁花森林"
+      },
+      {
+        "biome": "minecraft:forest",
+        "pool": "broadleaf",
+        "catalyst": "minecraft:oak_sapling",
+        "slate": "wood",
+        "label": "森林"
+      },
+      {
+        "biome": "minecraft:birch_forest",
+        "pool": "broadleaf",
+        "catalyst": "minecraft:birch_sapling",
+        "slate": "wood",
+        "label": "桦木森林"
+      },
+      {
+        "biome": "minecraft:old_growth_birch_forest",
+        "pool": "broadleaf",
+        "catalyst": "minecraft:birch_log",
+        "slate": "wood",
+        "label": "原始桦木林"
+      },
+      {
+        "biome": "minecraft:dark_forest",
+        "pool": "broadleaf",
+        "catalyst": "minecraft:brown_mushroom",
+        "slate": "wood",
+        "label": "黑森林"
+      },
+      {
+        "biome": "minecraft:pale_garden",
+        "pool": "broadleaf",
+        "catalyst": "minecraft:lily_of_the_valley",
+        "slate": "wood",
+        "label": "苍白之园"
+      },
+      {
+        "biome": "minecraft:dappled_forest",
+        "pool": "broadleaf",
+        "catalyst": "minecraft:orange_tulip",
+        "slate": "wood",
+        "label": "斑驳森林"
+      },
+      {
+        "biome": "minecraft:taiga",
+        "pool": "taiga",
+        "catalyst": "minecraft:spruce_sapling",
+        "slate": "wood",
+        "label": "针叶林"
+      },
+      {
+        "biome": "minecraft:snowy_taiga",
+        "pool": "taiga",
+        "catalyst": "minecraft:snow_block",
+        "slate": "wood",
+        "label": "积雪针叶林"
+      },
+      {
+        "biome": "minecraft:old_growth_pine_taiga",
+        "pool": "taiga",
+        "catalyst": "minecraft:mossy_cobblestone",
+        "slate": "wood",
+        "label": "原始松木针叶林"
+      },
+      {
+        "biome": "minecraft:old_growth_spruce_taiga",
+        "pool": "taiga",
+        "catalyst": "minecraft:spruce_log",
+        "slate": "wood",
+        "label": "原始云杉针叶林"
+      },
+      {
+        "biome": "minecraft:jungle",
+        "pool": "rainforest",
+        "catalyst": "minecraft:vine",
+        "slate": "wood",
+        "label": "丛林"
+      },
+      {
+        "biome": "minecraft:sparse_jungle",
+        "pool": "rainforest",
+        "catalyst": "minecraft:melon_slice",
+        "slate": "wood",
+        "label": "稀疏丛林"
+      },
+      {
+        "biome": "minecraft:bamboo_jungle",
+        "pool": "rainforest",
+        "catalyst": "minecraft:bamboo",
+        "slate": "wood",
+        "label": "竹林"
+      },
+      {
+        "biome": "minecraft:desert",
+        "pool": "dryland",
+        "catalyst": "minecraft:cactus",
+        "slate": "rock",
+        "label": "沙漠"
+      },
+      {
+        "biome": "minecraft:badlands",
+        "pool": "dryland",
+        "catalyst": "minecraft:terracotta",
+        "slate": "rock",
+        "label": "恶地"
+      },
+      {
+        "biome": "minecraft:eroded_badlands",
+        "pool": "dryland",
+        "catalyst": "minecraft:red_sand",
+        "slate": "rock",
+        "label": "风蚀恶地"
+      },
+      {
+        "biome": "minecraft:wooded_badlands",
+        "pool": "dryland",
+        "catalyst": "minecraft:dead_bush",
+        "slate": "rock",
+        "label": "疏林恶地"
+      },
+      {
+        "biome": "minecraft:savanna",
+        "pool": "savanna",
+        "catalyst": "minecraft:acacia_sapling",
+        "slate": "open",
+        "label": "热带草原"
+      },
+      {
+        "biome": "minecraft:savanna_plateau",
+        "pool": "savanna",
+        "catalyst": "minecraft:acacia_log",
+        "slate": "open",
+        "label": "热带高原"
+      },
+      {
+        "biome": "minecraft:windswept_savanna",
+        "pool": "savanna",
+        "catalyst": "minecraft:coarse_dirt",
+        "slate": "open",
+        "label": "风袭热带草原"
+      },
+      {
+        "biome": "minecraft:snowy_plains",
+        "pool": "snowfield",
+        "catalyst": "minecraft:snowball",
+        "slate": "open",
+        "label": "积雪平原"
+      },
+      {
+        "biome": "minecraft:ice_spikes",
+        "pool": "snowfield",
+        "catalyst": "minecraft:icicle",
+        "slate": "rock",
+        "label": "冰刺平原"
+      }
+    ],
+    "highland": [
+      {
+        "biome": "minecraft:windswept_hills",
+        "pool": "ridge",
+        "catalyst": "minecraft:cobblestone",
+        "slate": "rock",
+        "label": "风袭丘陵"
+      },
+      {
+        "biome": "minecraft:windswept_gravelly_hills",
+        "pool": "ridge",
+        "catalyst": "minecraft:gravel",
+        "slate": "rock",
+        "label": "风袭沙砾丘陵"
+      },
+      {
+        "biome": "minecraft:windswept_forest",
+        "pool": "ridge",
+        "catalyst": "minecraft:fern",
+        "slate": "wood",
+        "label": "风袭森林"
+      },
+      {
+        "biome": "minecraft:stony_peaks",
+        "pool": "ridge",
+        "catalyst": "minecraft:calcite",
+        "slate": "rock",
+        "label": "裸石山峰"
+      },
+      {
+        "biome": "minecraft:grove",
+        "pool": "summit",
+        "catalyst": "minecraft:sweet_berries",
+        "slate": "wood",
+        "label": "雪林"
+      },
+      {
+        "biome": "minecraft:snowy_slopes",
+        "pool": "summit",
+        "catalyst": "minecraft:white_wool",
+        "slate": "rock",
+        "label": "积雪山坡"
+      },
+      {
+        "biome": "minecraft:jagged_peaks",
+        "pool": "summit",
+        "catalyst": "minecraft:flint",
+        "slate": "rock",
+        "label": "尖峭山峰"
+      },
+      {
+        "biome": "minecraft:frozen_peaks",
+        "pool": "summit",
+        "catalyst": "minecraft:snow_block",
+        "slate": "rock",
+        "label": "冰封山峰"
+      },
+      {
+        "biome": "minecraft:meadow",
+        "pool": "bloom",
+        "catalyst": "minecraft:cornflower",
+        "slate": "open",
+        "label": "草甸"
+      },
+      {
+        "biome": "minecraft:cherry_grove",
+        "pool": "bloom",
+        "catalyst": "minecraft:pink_tulip",
+        "slate": "open",
+        "label": "樱花树林"
+      }
+    ],
+    "waterside": [
+      {
+        "biome": "minecraft:river",
+        "pool": "wetland",
+        "catalyst": "minecraft:sugar_cane",
+        "slate": "water",
+        "label": "河流"
+      },
+      {
+        "biome": "minecraft:swamp",
+        "pool": "wetland",
+        "catalyst": "minecraft:lily_pad",
+        "slate": "water",
+        "label": "沼泽"
+      },
+      {
+        "biome": "minecraft:mangrove_swamp",
+        "pool": "wetland",
+        "catalyst": "minecraft:mud",
+        "slate": "water",
+        "label": "红树林沼泽"
+      },
+      {
+        "biome": "minecraft:frozen_river",
+        "pool": "polarwater",
+        "catalyst": "minecraft:snow",
+        "slate": "water",
+        "label": "冻河"
+      },
+      {
+        "biome": "minecraft:frozen_ocean",
+        "pool": "polarwater",
+        "catalyst": "minecraft:snow_block",
+        "slate": "water",
+        "label": "冻洋"
+      },
+      {
+        "biome": "minecraft:deep_frozen_ocean",
+        "pool": "polarwater",
+        "catalyst": "minecraft:ice_crystal",
+        "slate": "water",
+        "label": "深冻洋"
+      },
+      {
+        "biome": "minecraft:cold_ocean",
+        "pool": "polarwater",
+        "catalyst": "minecraft:kelp",
+        "slate": "water",
+        "label": "冷水海洋"
+      },
+      {
+        "biome": "minecraft:deep_cold_ocean",
+        "pool": "polarwater",
+        "catalyst": "minecraft:dried_kelp",
+        "slate": "water",
+        "label": "冷水深海"
+      },
+      {
+        "biome": "minecraft:ocean",
+        "pool": "shelf",
+        "catalyst": "minecraft:seagrass",
+        "slate": "water",
+        "label": "海洋"
+      },
+      {
+        "biome": "minecraft:deep_ocean",
+        "pool": "shelf",
+        "catalyst": "minecraft:ink_sac",
+        "slate": "water",
+        "label": "深海"
+      },
+      {
+        "biome": "minecraft:lukewarm_ocean",
+        "pool": "shelf",
+        "catalyst": "minecraft:sand",
+        "slate": "water",
+        "label": "温水海洋"
+      },
+      {
+        "biome": "minecraft:deep_lukewarm_ocean",
+        "pool": "shelf",
+        "catalyst": "minecraft:clay_ball",
+        "slate": "water",
+        "label": "温水深海"
+      },
+      {
+        "biome": "minecraft:warm_ocean",
+        "pool": "shelf",
+        "catalyst": "minecraft:pufferfish",
+        "slate": "water",
+        "label": "暖水海洋"
+      },
+      {
+        "biome": "minecraft:beach",
+        "pool": "island",
+        "catalyst": "minecraft:sandstone",
+        "slate": "water",
+        "label": "沙滩"
+      },
+      {
+        "biome": "minecraft:snowy_beach",
+        "pool": "island",
+        "catalyst": "minecraft:snowball",
+        "slate": "water",
+        "label": "积雪沙滩"
+      },
+      {
+        "biome": "minecraft:stony_shore",
+        "pool": "island",
+        "catalyst": "minecraft:andesite",
+        "slate": "rock",
+        "label": "石岸"
+      },
+      {
+        "biome": "minecraft:mushroom_fields",
+        "pool": "island",
+        "catalyst": "minecraft:red_mushroom",
+        "slate": "rock",
+        "label": "蘑菇岛"
+      }
+    ],
+    "cavern": [
+      {
+        "biome": "minecraft:lush_caves",
+        "pool": "seep",
+        "catalyst": "minecraft:vine",
+        "slate": "water",
+        "label": "繁茂洞穴"
+      },
+      {
+        "biome": "minecraft:dripstone_caves",
+        "pool": "seep",
+        "catalyst": "minecraft:water_bucket",
+        "slate": "rock",
+        "label": "溶洞"
+      },
+      {
+        "biome": "minecraft:sulfur_caves",
+        "pool": "chasm",
+        "catalyst": "minecraft:magma_block",
+        "slate": "rock",
+        "label": "硫磺洞穴"
+      },
+      {
+        "biome": "minecraft:ice_caves",
+        "pool": "chasm",
+        "catalyst": "minecraft:snowball",
+        "slate": "rock",
+        "label": "冰晶洞穴"
+      },
+      {
+        "biome": "minecraft:deep_dark",
+        "pool": "chasm",
+        "catalyst": "minecraft:cobbled_deepslate",
+        "slate": "rock",
+        "label": "深暗之域"
+      }
+    ]
+  }
+}

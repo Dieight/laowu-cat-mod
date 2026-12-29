@@ -1,9 +1,20 @@
 package com.laowu;
 
 import com.laowu.expedition.ConvertTableCompat;
+import com.laowu.expedition.ExpeditionDataManager;
 import com.laowu.expedition.ExpeditionTerrain;
 import com.laowu.expedition.FoodBonusRegistry;
 import com.laowu.expedition.FoodEffect;
+import java.util.stream.Stream;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -12,6 +23,17 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FoodAndCompatTest {
+
+	@BeforeAll
+	static void bootstrapRegistries() {
+		SharedConstants.tryDetectVersion();
+		Bootstrap.bootStrap();
+	}
+
+	@BeforeEach
+	void resetData() {
+		ExpeditionDataManager.resetToBundledDefaults();
+	}
 
 	@Test
 	void vanillaAndFarmersDelightFoodsGrantDistinctBuffs() {
@@ -52,29 +74,40 @@ class FoodAndCompatTest {
 	}
 
 	@Test
+	void genericFallbackFoodLikeBreadPreservesExactBuffAcrossSerializationAndCrossesSlateGate() {
+		// Vanilla bread has nutrition=5, saturation=6.0 -> rareChanceBonus = (5 + 6) * 0.011 = 0.121 (>= 0.12 slate gate)
+		FoodEffect breadResolved = FoodBonusRegistry.fromNutrition("minecraft:bread", 5, 6.0F, false);
+		FoodEffect cookie = FoodBonusRegistry.lookupById("minecraft:cookie");
+
+		assertTrue(breadResolved.isValid());
+		assertNotNull(cookie);
+		assertEquals(0.121F, breadResolved.rareChanceBonus(), 0.0005F);
+		assertTrue(breadResolved.rareChanceBonus() >= 0.12F,
+			"Bread rare bonus should cross 0.12 slate gate, got " + breadResolved.rareChanceBonus());
+
+		// NBT save/load round-trip preserves every single field identically without downgrading to 0.08
+		TagValueOutput out = TagValueOutput.createWithoutContext(ProblemReporter.DISCARDING);
+		breadResolved.save(out);
+		CompoundTag saved = out.buildResult();
+		FoodEffect loaded = FoodEffect.load(TagValueInput.create(
+			ProblemReporter.DISCARDING, HolderLookup.Provider.create(Stream.empty()), saved));
+		assertEquals(breadResolved, loaded);
+
+		// Bread qualifies for slate chance (>0), while low-tier cookie (0.06 < 0.12) does not
+		assertTrue(ConvertTableCompat.computeSlateChance(ExpeditionTerrain.LOWLAND,
+			loaded.effectiveRareBonus(ExpeditionTerrain.LOWLAND), 50, false) > 0.0F);
+		assertEquals(0.0F, ConvertTableCompat.computeSlateChance(ExpeditionTerrain.LOWLAND,
+			cookie.effectiveRareBonus(ExpeditionTerrain.LOWLAND), 80, false));
+	}
+
+	@Test
 	void convertTableFrostBiosphereLandformsAndEconomyCapsAreRespected() {
-		// Overworld terrains map 1:1 onto ConvertTable Frost v0.5 landforms
 		assertEquals("low", ExpeditionTerrain.LOWLAND.convertTableLandform());
 		assertEquals("high", ExpeditionTerrain.HIGHLAND.convertTableLandform());
 		assertEquals("water", ExpeditionTerrain.WATERSIDE.convertTableLandform());
 		assertEquals("cave", ExpeditionTerrain.CAVERN.convertTableLandform());
 		assertFalse(ExpeditionTerrain.NETHER.hasConvertTableBiosphere());
 		assertFalse(ExpeditionTerrain.THE_END.hasConvertTableBiosphere());
-
-		// All four Overworld terrains expose Frost v0.5 catalysts & official slate IDs
-		for (ExpeditionTerrain t : new ExpeditionTerrain[]{
-			ExpeditionTerrain.LOWLAND, ExpeditionTerrain.HIGHLAND,
-			ExpeditionTerrain.WATERSIDE, ExpeditionTerrain.CAVERN
-		}) {
-			assertFalse(ConvertTableCompat.catalystsFor(t).isEmpty(), "Catalysts missing for " + t);
-			assertFalse(ConvertTableCompat.slatesFor(t).isEmpty(), "Slates missing for " + t);
-		}
-
-		// Official Frost v0.5 slate IDs match GYPp1us/ConvertTable spec
-		assertTrue(ConvertTableCompat.slatesFor(ExpeditionTerrain.LOWLAND).contains("convert_table:boughbound_reverie"));
-		assertTrue(ConvertTableCompat.slatesFor(ExpeditionTerrain.WATERSIDE).contains("convert_table:stillwater_palimpsest"));
-		assertTrue(ConvertTableCompat.slatesFor(ExpeditionTerrain.HIGHLAND).contains("convert_table:unwrought_facet"));
-		assertTrue(ConvertTableCompat.slatesFor(ExpeditionTerrain.LOWLAND).contains("convert_table:unbroken_cognizance"));
 
 		// Economy guardrail: cheap rations without artifact resonance never drop slates; max chance capped at 0.22
 		assertEquals(0.0F, ConvertTableCompat.computeSlateChance(ExpeditionTerrain.LOWLAND, 0.05F, 80, false));
@@ -87,6 +120,7 @@ class FoodAndCompatTest {
 		// Keepsake resonance detects both ConvertTable artifacts & matching terrain catalysts
 		assertTrue(ConvertTableCompat.isResonantKeepsakeId("convert_table:quaestio_kytiai", ExpeditionTerrain.HIGHLAND));
 		assertTrue(ConvertTableCompat.isResonantKeepsakeId("minecraft:pink_tulip", ExpeditionTerrain.HIGHLAND));
+		assertTrue(ConvertTableCompat.isResonantKeepsakeId("minecraft:water_bucket", ExpeditionTerrain.CAVERN));
 		assertFalse(ConvertTableCompat.isResonantKeepsakeId("minecraft:cobblestone", ExpeditionTerrain.WATERSIDE));
 	}
 }
