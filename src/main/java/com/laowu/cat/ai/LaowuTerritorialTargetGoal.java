@@ -48,7 +48,8 @@ public final class LaowuTerritorialTargetGoal extends NearestAttackableTargetGoa
 	@Override
 	public boolean canUse() {
 		if (cat.isBaby() || cat.isPassenger() || access.laowu$isCarried() || cat.isOrderedToSit() || cat.isSleeping()
-			|| access.laowu$isDeparting() || access.laowu$isInDuel()) {
+			|| access.laowu$isDeparting() || access.laowu$isInDuel()
+			|| access.laowu$isBusyInLockedFight() || access.laowu$isSingleThreadLocked()) {
 			return false;
 		}
 		// Tamed cats defend their home; fierce wild strays (XM >= 68) also chase off nearby monsters!

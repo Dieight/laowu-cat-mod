@@ -157,5 +157,7 @@
   "advancement.laowu.cat_duel.description": "见证基米斗！猫猫会随机使出螃蟹步横跳/飞扑/闪电冲/直立亮爪入场，对峙时嚼口香糖并按高低差/血量/老吴值评估攻防，败方残血夹尾逃回猫窝绝不死亡。",
   "advancement.laowu.dog_food_rage.title": "你管这叫猫粮？！",
   "advancement.laowu.dog_food_rage.description": "给猫猫喂食河豚、农夫乐事狗粮或烂番茄，看它瞬间隐藏老吴值飙升、飞机耳炸毛哈气！",
-  "laowu.carry.target_unavailable": "%s 落地发现指定目标当前不可开打，只好作罢喵~"
+  "laowu.carry.target_unavailable": "%s 落地发现指定目标当前不可开打，只好作罢喵~",
+  "laowu.carry.nest_has_kittens": "这座猫窝正住着小奶猫，成年大猫挤不进去喵！请放到别的猫窝~",
+  "laowu.carry.nest_has_adult": "这座猫窝已经住着成年猫猫了，小奶猫请放到空猫窝或幼猫窝喵~"
 }

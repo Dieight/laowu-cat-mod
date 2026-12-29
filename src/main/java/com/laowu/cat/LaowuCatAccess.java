@@ -97,6 +97,8 @@ public interface LaowuCatAccess {
 
 	void laowu$setSingleThreadLocked(boolean locked);
 
+	boolean laowu$isBusyInLockedFight();
+
 	@Nullable
 	UUID laowu$getThrowerUuid();
 

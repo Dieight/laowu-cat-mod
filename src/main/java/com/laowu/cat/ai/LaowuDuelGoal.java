@@ -65,6 +65,9 @@ public final class LaowuDuelGoal extends Goal {
 		if (access.laowu$getRetreatTicks() > 0 || access.laowu$getActionState() == LaowuActionState.CONFUSED) {
 			return false;
 		}
+		if (access.laowu$isBusyInLockedFight() && !access.laowu$isInDuel()) {
+			return false;
+		}
 		if (access.laowu$isInDuel()) {
 			return resolveOpponent() != null;
 		}
@@ -333,12 +336,16 @@ public final class LaowuDuelGoal extends Goal {
 			return false;
 		}
 		AABB box = cat.getBoundingBox().inflate(7.5, 3.0, 7.5);
-		List<Cat> rivals = serverLevel.getEntitiesOfClass(Cat.class, box, other ->
-			other != cat && other.isAlive() && !other.isBaby() && !other.isOrderedToSit() && !other.isPassenger()
-				&& !((LaowuCatAccess) other).laowu$isDeparting()
-				&& !((LaowuCatAccess) other).laowu$isInDuel()
-				&& ((LaowuCatAccess) other).laowu$getDuelCooldown() <= 0
-		);
+		List<Cat> rivals = serverLevel.getEntitiesOfClass(Cat.class, box, other -> {
+			LaowuCatAccess otherAcc = (LaowuCatAccess) other;
+			return other != cat && other.isAlive() && !other.isBaby() && !other.isOrderedToSit() && !other.isPassenger()
+				&& !otherAcc.laowu$isCarried()
+				&& !otherAcc.laowu$isDeparting()
+				&& !otherAcc.laowu$isInDuel()
+				&& !otherAcc.laowu$isBusyInLockedFight()
+				&& other.getTarget() == null
+				&& otherAcc.laowu$getDuelCooldown() <= 0;
+		});
 		if (rivals.isEmpty()) {
 			return false;
 		}

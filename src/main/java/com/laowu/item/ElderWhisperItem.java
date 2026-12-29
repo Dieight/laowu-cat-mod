@@ -57,7 +57,7 @@ public final class ElderWhisperItem extends Item {
 		List<Cat> allCats = serverLevel.getEntitiesOfClass(Cat.class, area, cat -> {
 			LaowuCatAccess acc = (LaowuCatAccess) cat;
 			return cat.isAlive() && !cat.isPassenger() && !acc.laowu$isCarried()
-				&& !acc.laowu$isDeparting() && !acc.laowu$isSingleThreadLocked();
+				&& !acc.laowu$isDeparting() && !acc.laowu$isInDuel() && !acc.laowu$isBusyInLockedFight();
 		});
 		allCats.sort(Comparator.comparingDouble(player::distanceToSqr));
 

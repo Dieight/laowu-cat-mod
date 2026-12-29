@@ -158,7 +158,15 @@ public final class LaowuCarryHandler {
 			return false;
 		}
 		if (!nest.canBindCat(carried)) {
-			player.sendOverlayMessage(Component.translatable("laowu.carry.nest_busy").withStyle(ChatFormatting.YELLOW));
+			String key;
+			if (carried.isBaby() && nest.getBoundCatUuid() != null) {
+				key = "laowu.carry.nest_has_adult";
+			} else if (!carried.isBaby() && !nest.getBoundKittenUuids().isEmpty()) {
+				key = "laowu.carry.nest_has_kittens";
+			} else {
+				key = "laowu.carry.nest_busy";
+			}
+			player.sendOverlayMessage(Component.translatable(key).withStyle(ChatFormatting.YELLOW));
 			return false;
 		}
 		LaowuCatAccess access = (LaowuCatAccess) carried;

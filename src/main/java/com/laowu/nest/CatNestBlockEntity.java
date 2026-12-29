@@ -138,9 +138,22 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 				}
 			}
 		}
+		// Enforce strict adult-exclusive vs kitten-nursery invariant even across corrupted/legacy NBT
+		if (nest.boundCatUuid != null && !nest.boundKittenUuids.isEmpty()) {
+			for (UUID kitId : nest.boundKittenUuids) {
+				Entity e = serverLevel.getEntity(kitId);
+				if (e instanceof Cat k && nest.worldPosition.equals(((LaowuCatAccess) k).laowu$getBoundNestPos())) {
+					((LaowuCatAccess) k).laowu$setBoundNestPos(null);
+					((LaowuCatAccess) k).laowu$setRestingInNest(false);
+				}
+			}
+			nest.boundKittenUuids.clear();
+			nest.setChanged();
+		}
 		if (!nest.boundKittenUuids.isEmpty()) {
 			Iterator<UUID> kitIt = nest.boundKittenUuids.iterator();
 			boolean changedKittens = false;
+			Cat promoteCandidate = null;
 			while (kitIt.hasNext()) {
 				UUID kitId = kitIt.next();
 				Entity e = serverLevel.getEntity(kitId);
@@ -150,19 +163,28 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 						kitIt.remove();
 						changedKittens = true;
 					} else if (!kitten.isBaby()) {
-						// Kitten grew up into an adult: promote to adult slot if empty, otherwise cleanly release
+						// Kitten grew up into an adult: remove from nursery list first;
+						// only promote to 1-to-1 adult owner if NO younger kittens remain in this nest!
 						kitIt.remove();
 						changedKittens = true;
 						((LaowuCatAccess) kitten).laowu$setRestingInNest(false);
-						if (nest.boundCatUuid == null && !nest.expeditionActive && !nest.awaitingDeparture) {
-							nest.boundCatUuid = kitten.getUUID();
-							nest.boundCatName = kitten.hasCustomName() ? kitten.getCustomName().getString()
-								: Component.translatable("laowu.default_cat_name").getString();
-							nest.boundCatLaowu = ((LaowuCatAccess) kitten).laowu$getLaowuValue();
+						if (promoteCandidate == null) {
+							promoteCandidate = kitten;
 						} else {
 							((LaowuCatAccess) kitten).laowu$setBoundNestPos(null);
 						}
 					}
+				}
+			}
+			if (promoteCandidate != null) {
+				if (nest.boundCatUuid == null && nest.boundKittenUuids.isEmpty()
+					&& !nest.expeditionActive && !nest.awaitingDeparture) {
+					nest.boundCatUuid = promoteCandidate.getUUID();
+					nest.boundCatName = promoteCandidate.hasCustomName() ? promoteCandidate.getCustomName().getString()
+						: Component.translatable("laowu.default_cat_name").getString();
+					nest.boundCatLaowu = ((LaowuCatAccess) promoteCandidate).laowu$getLaowuValue();
+				} else {
+					((LaowuCatAccess) promoteCandidate).laowu$setBoundNestPos(null);
 				}
 			}
 			if (changedKittens) {
@@ -623,13 +645,21 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		setChanged();
 	}
 
-	/** Returns true if {@code cat} may safely be bound to this nest without disrupting an active expedition. */
+	/**
+	 * Returns true if {@code cat} may safely be bound to this nest:
+	 * Strict adult-exclusive vs kitten-nursery separation prevents any adult/kitten overlap on a 1-block cushion:
+	 * - An adult nest holds at most 1 adult cat and 0 baby kittens.
+	 * - A kitten nursery nest holds 1..4 baby kittens and 0 adult cats.
+	 */
 	public boolean canBindCat(Cat cat) {
 		if (cat.isBaby()) {
-			if (this.expeditionActive || this.awaitingDeparture) {
+			if (this.expeditionActive || this.awaitingDeparture || this.boundCatUuid != null) {
 				return false;
 			}
 			return this.boundKittenUuids.contains(cat.getUUID()) || this.boundKittenUuids.size() < MAX_BOUND_KITTENS;
+		}
+		if (!this.boundKittenUuids.isEmpty()) {
+			return false;
 		}
 		if ((this.expeditionActive || this.awaitingDeparture)
 			&& (this.boundCatUuid == null || !this.boundCatUuid.equals(cat.getUUID()))) {
@@ -726,10 +756,11 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 
 	public boolean ownsCatOrKitten(Cat cat) {
 		if (cat.isBaby()) {
-			return this.boundKittenUuids.contains(cat.getUUID());
+			return this.boundCatUuid == null && this.boundKittenUuids.contains(cat.getUUID());
 		}
-		// Include boundKittenUuids so a freshly grown-up kitten isn't wiped by CatMixin#tick before serverTick promotes it!
-		return cat.getUUID().equals(this.boundCatUuid) || this.boundKittenUuids.contains(cat.getUUID());
+		// Include boundKittenUuids briefly so a freshly grown-up kitten isn't wiped by CatMixin#tick before serverTick promotes/releases it!
+		return (this.boundKittenUuids.isEmpty() && cat.getUUID().equals(this.boundCatUuid))
+			|| this.boundKittenUuids.contains(cat.getUUID());
 	}
 
 	// 4 distinct inner cushion quadrants (center-to-center 0.46 blocks vs 0.30 baby cat AABB width -> 0.16 block clear air gap!)
@@ -825,7 +856,8 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 				liveCat = c;
 			}
 		}
-		if (liveCat == null && this.boundCatUuid == null && !this.expeditionActive && !this.awaitingDeparture) {
+		if (liveCat == null && this.boundCatUuid == null && this.boundKittenUuids.isEmpty()
+			&& !this.expeditionActive && !this.awaitingDeparture) {
 			List<Cat> nearby = serverLevel.getEntitiesOfClass(Cat.class, new AABB(this.worldPosition).inflate(8.0, 4.0, 8.0),
 				c -> {
 					if (!isDispatchableAdultCat(c, null)) {
@@ -910,7 +942,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			return false;
 		}
 		LaowuCatAccess access = (LaowuCatAccess) cat;
-		return !access.laowu$isCarried() && !access.laowu$isDeparting();
+		return !access.laowu$isCarried() && !access.laowu$isDeparting() && !access.laowu$isBusyInLockedFight();
 	}
 
 	public void rememberCandidateCat(Cat cat) {
@@ -937,6 +969,10 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 
 	@Nullable
 	private Cat findEligibleCat(Level level, Player owner) {
+		// Kitten nursery nests never hijack or mix with adult expeditions
+		if (!this.boundKittenUuids.isEmpty()) {
+			return null;
+		}
 		// 1) If this nest is bound to a specific adult cat, strongly honor that 1-to-1 ownership
 		if (this.boundCatUuid != null && level instanceof ServerLevel serverLevel) {
 			Entity bound = serverLevel.getEntity(this.boundCatUuid);

@@ -121,5 +121,7 @@
   "advancement.laowu.cat_duel.description": "Witness a Cat Duel with 4 fast-jump entries, mid-fight gum-chewing taunts, and safe non-lethal retreat back to the nest.",
   "advancement.laowu.dog_food_rage.title": "Is This Cat Food?!",
   "advancement.laowu.dog_food_rage.description": "Feed pufferfish, Farmer's Delight dog food, or rotten tomato to spike a cat's hidden Laowu value into instant airplane-ear fury!",
-  "laowu.carry.target_unavailable": "%s couldn't engage the chosen target right now."
+  "laowu.carry.target_unavailable": "%s couldn't engage the chosen target right now.",
+  "laowu.carry.nest_has_kittens": "This nest is a kitten nursery—place adult cats in a separate nest!",
+  "laowu.carry.nest_has_adult": "An adult cat owns this nest—place kittens in an empty or kitten nest!"
 }

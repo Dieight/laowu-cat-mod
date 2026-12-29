@@ -195,8 +195,10 @@ public final class LaowuRestInNestGoal extends Goal {
 		if (!state.is(LaowuBlocksAndItems.CAT_NEST)) {
 			return false;
 		}
-		// Strictly verify mutual ownership (1-to-1 adult OR shared kitten bundle!)
-		return cat.level().getBlockEntity(pos) instanceof CatNestBlockEntity nest
-			&& nest.ownsCatOrKitten(cat);
+		// Strictly verify mutual ownership AND adult-exclusive vs kitten-nursery separation!
+		if (!(cat.level().getBlockEntity(pos) instanceof CatNestBlockEntity nest) || !nest.ownsCatOrKitten(cat)) {
+			return false;
+		}
+		return cat.isBaby() ? nest.getBoundCatUuid() == null : nest.getBoundKittenUuids().isEmpty();
 	}
 }

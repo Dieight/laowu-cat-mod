@@ -410,14 +410,20 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 			// Forced-throw single-threaded matchmaking ("扔到其他动物面前强制进入基米斗，单线程不回头咬扔它的人")!
 			if (this.laowu$thrownDuelTicks > 0 && this.level() instanceof ServerLevel serverLevel) {
-				this.laowu$thrownDuelTicks--;
-				if (!this.laowu$isCarried() && laowu$tryMatchThrownOpponent(serverLevel, self)) {
+				if (this.laowu$isCarried() || this.isOrderedToSit() || this.laowu$isRestingInNest()) {
 					this.laowu$thrownDuelTicks = 0;
 					this.laowu$hasExplicitThrowTarget = false;
 					this.laowu$preferredThrowTargetUuid = null;
-				} else if (this.laowu$thrownDuelTicks == 0) {
-					this.laowu$hasExplicitThrowTarget = false;
-					this.laowu$preferredThrowTargetUuid = null;
+				} else {
+					this.laowu$thrownDuelTicks--;
+					if (laowu$tryMatchThrownOpponent(serverLevel, self)) {
+						this.laowu$thrownDuelTicks = 0;
+						this.laowu$hasExplicitThrowTarget = false;
+						this.laowu$preferredThrowTargetUuid = null;
+					} else if (this.laowu$thrownDuelTicks == 0) {
+						this.laowu$hasExplicitThrowTarget = false;
+						this.laowu$preferredThrowTargetUuid = null;
+					}
 				}
 			}
 
@@ -547,6 +553,28 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	}
 
 	@Override
+	public void setTarget(@Nullable LivingEntity target) {
+		if (target instanceof Cat) {
+			super.setTarget(null);
+			return;
+		}
+		// Engine-level single-thread lock guard: while locked in a cat duel or non-cat combat,
+		// prevent any external goal (NonTameRandomTargetGoal, territorial scans, third-party aggro)
+		// from hijacking the target until the locked fight ends or target is explicitly cleared to null.
+		if (target != null && this.laowu$isBusyInLockedFight()) {
+			if (this.laowu$isInDuel()) {
+				super.setTarget(null);
+				return;
+			}
+			LivingEntity current = this.getTarget();
+			if (current != null && current != target && current.isAlive() && !current.isSpectator()) {
+				return;
+			}
+		}
+		super.setTarget(target);
+	}
+
+	@Override
 	public boolean isPickable() {
 		if (this.laowu$isCarried()) {
 			return false;
@@ -578,7 +606,8 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 				LaowuCatAccess rivalAcc = (LaowuCatAccess) rival;
 				boolean eligible = rival != self && rival.isAlive() && !rival.isBaby()
 					&& !rival.isPassenger() && !rivalAcc.laowu$isCarried()
-					&& !rivalAcc.laowu$isDeparting() && !rivalAcc.laowu$isInDuel();
+					&& !rivalAcc.laowu$isDeparting() && !rivalAcc.laowu$isInDuel()
+					&& !rivalAcc.laowu$isBusyInLockedFight();
 				if (!eligible || self.distanceToSqr(rival) > 196.0) {
 					laowu$notifyUnavailableThrowTarget(serverLevel, self);
 					return true;
@@ -614,12 +643,13 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		}
 
 		AABB search = this.getBoundingBox().inflate(4.5, 3.0, 4.5);
-		// Priority 1: Nearest FREE adult Cat (never steal a cat already in an active duel!)
+		// Priority 1: Nearest FREE adult Cat (never steal a cat already in a duel or single-threaded fight!)
 		List<Cat> rivalCats = serverLevel.getEntitiesOfClass(Cat.class, search, other ->
 			other != self && other.isAlive() && !other.isBaby() && !other.isPassenger()
 				&& !((LaowuCatAccess) other).laowu$isCarried()
 				&& !((LaowuCatAccess) other).laowu$isDeparting()
 				&& !((LaowuCatAccess) other).laowu$isInDuel()
+				&& !((LaowuCatAccess) other).laowu$isBusyInLockedFight()
 		);
 		if (!rivalCats.isEmpty()) {
 			rivalCats.sort(Comparator.comparingDouble(self::distanceToSqr));
@@ -663,11 +693,16 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 	@Unique
 	private void laowu$lockForcedMobCombat(ServerLevel serverLevel, Cat self, Mob target) {
+		this.laowu$singleThreadLocked = false;
+		super.setTarget(null);
 		this.laowu$singleThreadLocked = true;
 		this.laowu$grudgePlayerUuid = null;
 		this.laowu$grudgeTicks = 0;
+		this.laowu$retreatTicks = 0;
+		this.laowu$retreatThreat = null;
+		this.laowu$restingInNest = false;
 		this.setLastHurtByMob(null);
-		this.setTarget(target);
+		super.setTarget(target);
 		this.laowu$performHiss(target, false);
 		if (this.laowu$throwerUuid != null && serverLevel.getPlayerByUUID(this.laowu$throwerUuid) instanceof ServerPlayer sp) {
 			Component selfNm = this.hasCustomName() ? this.getCustomName() : Component.translatable("laowu.default_cat_name");
@@ -942,9 +977,9 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		if (opponent == (Object) this || this.laowu$isDeparting() || this.isBaby() || this.laowu$isCarried()) {
 			return;
 		}
-		// Never allow a third cat to steal a participant already locked in a single-threaded duel!
-		if (this.laowu$singleThreadLocked && this.laowu$isInDuel()
-			&& this.laowu$duelOpponentUuid != null && !this.laowu$duelOpponentUuid.equals(opponent.getUUID())) {
+		// Never allow any cat to hijack a participant locked in a single-threaded fight (cat duel OR non-cat combat)!
+		if (this.laowu$isBusyInLockedFight()
+			&& (this.laowu$duelOpponentUuid == null || !this.laowu$duelOpponentUuid.equals(opponent.getUUID()))) {
 			return;
 		}
 		this.setTarget(null);
@@ -992,6 +1027,9 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 	@Override
 	public void laowu$triggerConfused(@Nullable LivingEntity source, int durationTicks) {
+		if (this.laowu$isBusyInLockedFight()) {
+			return;
+		}
 		this.laowu$endCatDuel(false);
 		this.setTarget(null);
 		this.laowu$restingInNest = false;
@@ -1085,6 +1123,19 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	@Override
 	public void laowu$setSingleThreadLocked(boolean locked) {
 		this.laowu$singleThreadLocked = locked;
+	}
+
+	@Override
+	public boolean laowu$isBusyInLockedFight() {
+		if (!this.laowu$singleThreadLocked) {
+			return false;
+		}
+		if (this.laowu$isInDuel()) {
+			return true;
+		}
+		LivingEntity tgt = this.getTarget();
+		return tgt != null && tgt.isAlive() && !tgt.isSpectator()
+			&& !tgt.getUUID().equals(this.laowu$throwerUuid);
 	}
 
 	@Override

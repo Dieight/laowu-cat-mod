@@ -389,6 +389,22 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 					throw new AssertionError("B2: Legitimate vanilla NoGravity cat lost its NoGravity flag! count="
 						+ vanillaNoGravCount + ", noGravity=" + (foundVanillaNoGrav != null && foundVanillaNoGrav.isNoGravity()));
 				}
+				// Verify real disk close/reopen persistence of adult-exclusive vs kitten-nursery nests!
+				BlockPos persistAdultPos = b2FloorRef[0].offset(-4, 0, 2);
+				BlockPos persistKittenPos = b2FloorRef[0].offset(-6, 0, 2);
+				CatNestBlockEntity persistAdultNest = (CatNestBlockEntity) level.getBlockEntity(persistAdultPos);
+				CatNestBlockEntity persistKittenNest = (CatNestBlockEntity) level.getBlockEntity(persistKittenPos);
+				if (persistAdultNest == null || persistKittenNest == null
+					|| persistAdultNest.getBoundCatUuid() == null || !persistAdultNest.getBoundKittenUuids().isEmpty()
+					|| persistKittenNest.getBoundCatUuid() != null || persistKittenNest.getBoundKittenUuids().size() != 2) {
+					throw new AssertionError("B2: Adult/Kitten nest mutual exclusion failed real disk save/reopen persistence!");
+				}
+				Entity savedAdult = level.getEntity(persistAdultNest.getBoundCatUuid());
+				Entity savedKitten0 = level.getEntity(persistKittenNest.getBoundKittenUuids().getFirst());
+				if (!(savedAdult instanceof Cat ac) || !(savedKitten0 instanceof Cat kc)
+					|| persistKittenNest.canBindCat(ac) || persistAdultNest.canBindCat(kc)) {
+					throw new AssertionError("B2: Mutual exclusion broken after real disk world reopen!");
+				}
 			});
 		}
 	}
@@ -1368,19 +1384,109 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 				}
 			}
 
+			// ==================== B1-EXT: Strict Adult-Exclusive vs Kitten-Nursery Mutual Exclusion ====================
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			BlockPos adultNestC = stage.offset(-2, 0, 2);
+			level.setBlock(adultNestC, LaowuBlocksAndItems.CAT_NEST.defaultBlockState()
+				.setValue(CatNestBlock.FACING, Direction.NORTH), 3);
+			CatNestBlockEntity nestC = (CatNestBlockEntity) level.getBlockEntity(adultNestC);
+
+			Cat adultIntruder = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			adultIntruder.tame(player);
+			adultIntruder.setCustomName(Component.literal("成年占位猫"));
+			adultIntruder.setPos(adultNestC.getX() + 0.5, adultNestC.getY() + 0.25, adultNestC.getZ() + 0.5);
+			level.addFreshEntity(adultIntruder);
+			if (!nestC.bindCat(adultIntruder)) {
+				throw new AssertionError("B1-EXT: Failed binding adultIntruder to adultNestC");
+			}
+
+			// 1) Kittens(4) -> Adult MUST refuse: grab adultIntruder & right-click 4-kitten nestA -> stays carried + keeps nestC!
+			player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+			player.teleportTo(sharedKittenNest.getX() + 0.5, sharedKittenNest.getY(), sharedKittenNest.getZ() - 1.5);
+			if (!LaowuCarryHandler.tryGrabCat(player, adultIntruder)) {
+				throw new AssertionError("B1-EXT: Failed grabbing adultIntruder");
+			}
+		});
+		context.waitTicks(2);
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(sharedKittenNest), Direction.UP, sharedKittenNest, false)));
+		context.waitTicks(2);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			BlockPos adultNestC = stage.offset(-2, 0, 2);
+			CatNestBlockEntity nestA = (CatNestBlockEntity) level.getBlockEntity(sharedKittenNest);
+			CatNestBlockEntity nestC = (CatNestBlockEntity) level.getBlockEntity(adultNestC);
+			Cat carriedAdult = LaowuCarryHandler.getCarriedCat(player);
+			if (carriedAdult == null || carriedAdult.isBaby()) {
+				throw new AssertionError("B1-EXT: Adult rejected by kitten nursery must remain carried in arms!");
+			}
+			if (nestA.getBoundCatUuid() != null || nestA.getBoundKittenUuids().size() != 4) {
+				throw new AssertionError("B1-EXT: Kitten nursery illegally accepted adult! adult=" + nestA.getBoundCatUuid()
+					+ ", kittens=" + nestA.getBoundKittenUuids().size());
+			}
+			if (!adultNestC.equals(((LaowuCatAccess) carriedAdult).laowu$getBoundNestPos())
+				|| !carriedAdult.getUUID().equals(nestC.getBoundCatUuid())) {
+				throw new AssertionError("B1-EXT: Rejected adult lost its original adultNestC binding!");
+			}
+			// 1b) 1-kitten nursery nestB MUST also refuse adultIntruder while preserving carry & nestC binding!
+			CatNestBlockEntity nestBCheck = (CatNestBlockEntity) level.getBlockEntity(sharedKittenNestB);
+			if (LaowuCarryHandler.placeCarriedCatInNest(player, nestBCheck)
+				|| LaowuCarryHandler.getCarriedCat(player) != carriedAdult
+				|| nestBCheck.getBoundCatUuid() != null || nestBCheck.getBoundKittenUuids().size() != 1
+				|| !adultNestC.equals(((LaowuCatAccess) carriedAdult).laowu$getBoundNestPos())) {
+				throw new AssertionError("B1-EXT: 1-kitten nursery nestB illegally accepted adult or corrupted state!");
+			}
+			// Place adult cleanly back into its own adultNestC
+			if (!LaowuCarryHandler.placeCarriedCatInNest(player, nestC)) {
+				throw new AssertionError("B1-EXT: Failed placing adult back into adultNestC");
+			}
+
+			// 2) Adult -> Kitten MUST refuse: grab kitten[3] & right-click adultNestC -> stays carried + keeps nestA!
+			if (!LaowuCarryHandler.tryGrabCat(player, kittens[3])) {
+				throw new AssertionError("B1-EXT: Failed grabbing kitten[3]");
+			}
+			player.teleportTo(adultNestC.getX() + 0.5, adultNestC.getY(), adultNestC.getZ() - 1.5);
+		});
+		context.waitTicks(2);
+		context.runOnClient(mc -> {
+			BlockPos adultNestC = stage.offset(-2, 0, 2);
+			mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+				new BlockHitResult(Vec3.atCenterOf(adultNestC), Direction.UP, adultNestC, false));
+		});
+		context.waitTicks(2);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			BlockPos adultNestC = stage.offset(-2, 0, 2);
 			CatNestBlockEntity nestA = (CatNestBlockEntity) level.getBlockEntity(sharedKittenNest);
 			CatNestBlockEntity nestB = (CatNestBlockEntity) level.getBlockEntity(sharedKittenNestB);
-			if (!nestB.bindCat(kittens[3]) || nestA.getBoundKittenUuids().size() != 3 || nestB.getBoundKittenUuids().size() != 2) {
-				throw new AssertionError("B1: Rebind kitten[3] nestA->nestB failed! A=" + nestA.getBoundKittenUuids().size()
+			CatNestBlockEntity nestC = (CatNestBlockEntity) level.getBlockEntity(adultNestC);
+
+			if (LaowuCarryHandler.getCarriedCat(player) != kittens[3]
+				|| !nestC.getBoundKittenUuids().isEmpty()
+				|| !sharedKittenNest.equals(((LaowuCatAccess) kittens[3]).laowu$getBoundNestPos())) {
+				throw new AssertionError("B1-EXT: Adult-occupied nest illegally accepted kitten or corrupted prior binding!");
+			}
+
+			// 3) Migrate carried kitten[3] to kitten nursery nestB + save/reload both nests!
+			if (!LaowuCarryHandler.placeCarriedCatInNest(player, nestB)
+				|| nestA.getBoundKittenUuids().size() != 3 || nestB.getBoundKittenUuids().size() != 2) {
+				throw new AssertionError("B1: Migrate kitten[3] nestA->nestB failed! A=" + nestA.getBoundKittenUuids().size()
 					+ ", B=" + nestB.getBoundKittenUuids().size());
 			}
 			CompoundTag tagA = nestA.saveCustomOnly(level.registryAccess());
 			CompoundTag tagB = nestB.saveCustomOnly(level.registryAccess());
+			CompoundTag tagC = nestC.saveCustomOnly(level.registryAccess());
 			nestA.loadCustomOnly(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), tagA));
 			nestB.loadCustomOnly(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), tagB));
-			if (nestA.getBoundKittenUuids().size() != 3 || nestB.getBoundKittenUuids().size() != 2) {
-				throw new AssertionError("B1: Kitten binding persistence across nest reload failed!");
+			nestC.loadCustomOnly(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), tagC));
+			if (nestA.getBoundKittenUuids().size() != 3 || nestB.getBoundKittenUuids().size() != 2
+				|| nestC.getBoundCatUuid() == null || !nestC.getBoundKittenUuids().isEmpty()) {
+				throw new AssertionError("B1: Binding persistence across nest reload failed!");
 			}
+
+			// 4a) Grow up kittens[0] & kittens[1] while kitten[2] is STILL a baby in nestA -> MUST release cleanly (NO adult+baby mix!)
 			kittens[0].setAge(0);
 			kittens[1].setAge(0);
 		});
@@ -1388,16 +1494,36 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 		singleplayer.getServer().runOnServer(server -> {
 			ServerLevel level = server.overworld();
 			CatNestBlockEntity nestA = (CatNestBlockEntity) level.getBlockEntity(sharedKittenNest);
-			if (!kittens[0].getUUID().equals(nestA.getBoundCatUuid())
-				|| nestA.getBoundKittenUuids().contains(kittens[0].getUUID())
-				|| nestA.getBoundKittenUuids().contains(kittens[1].getUUID())
+			if (nestA.getBoundCatUuid() != null
+				|| nestA.getBoundKittenUuids().size() != 1
+				|| !nestA.getBoundKittenUuids().contains(kittens[2].getUUID())
+				|| ((LaowuCatAccess) kittens[0]).laowu$getBoundNestPos() != null
 				|| ((LaowuCatAccess) kittens[1]).laowu$getBoundNestPos() != null) {
-				throw new AssertionError("B1: Grow-up promotion / 1-to-1 adult release failed! adultOwner="
-					+ nestA.getBoundCatUuid() + ", kittens=" + nestA.getBoundKittenUuids().size()
-					+ ", k1Claim=" + ((LaowuCatAccess) kittens[1]).laowu$getBoundNestPos());
+				throw new AssertionError("B1: Grow-up with remaining baby siblings must NOT mix adult+baby! adult="
+					+ nestA.getBoundCatUuid() + ", kittens=" + nestA.getBoundKittenUuids().size());
+			}
+			// 4b) Now grow up kittens[2] (the LAST remaining kitten in nestA!) -> MUST cleanly promote to 1-to-1 adult owner!
+			kittens[2].setAge(0);
+		});
+		context.waitTicks(4);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			BlockPos adultNestC = stage.offset(-2, 0, 2);
+			CatNestBlockEntity nestA = (CatNestBlockEntity) level.getBlockEntity(sharedKittenNest);
+			CatNestBlockEntity nestC = (CatNestBlockEntity) level.getBlockEntity(adultNestC);
+			if (!kittens[2].getUUID().equals(nestA.getBoundCatUuid())
+				|| !nestA.getBoundKittenUuids().isEmpty()
+				|| !sharedKittenNest.equals(((LaowuCatAccess) kittens[2]).laowu$getBoundNestPos())) {
+				throw new AssertionError("B1: Last kitten grow-up promotion to 1-to-1 adult failed! adultOwner="
+					+ nestA.getBoundCatUuid() + ", kittens=" + nestA.getBoundKittenUuids().size());
+			}
+			if (nestC.getBoundCatUuid() != null) {
+				Entity a = level.getEntity(nestC.getBoundCatUuid());
+				if (a != null) a.discard();
 			}
 			for (Cat k : kittens) k.discard();
 			level.setBlock(sharedKittenNestB, Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(adultNestC, Blocks.AIR.defaultBlockState(), 3);
 		});
 
 		// -------------------- V3A: Adult NEST_REST 4-Frame Continuous Motion Audit --------------------
@@ -1654,6 +1780,7 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 		final Cat[] b3Cats = new Cat[4];
 		final int[] clickedTargetIdRef = new int[1];
 		final int[] sheepTargetIdRef = new int[1];
+		final int[] catAIdRef = new int[1];
 		final Sheep[] b3SheepRef = new Sheep[1];
 		final Cat[] b4BabyRef = new Cat[1];
 		final Cat[] b4AdultRef = new Cat[1];
@@ -1756,29 +1883,67 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 		});
 		context.waitTicks(10);
 		singleplayer.getServer().runOnServer(server -> {
-			if (((LaowuCatAccess) b3Cats[3]).laowu$isInDuel() || ((LaowuCatAccess) b3Cats[2]).laowu$isInDuel()) {
-				throw new AssertionError("B3B: Unavailable explicit target hijacked a bystander! third="
+			if (((LaowuCatAccess) b3Cats[3]).laowu$isInDuel() || ((LaowuCatAccess) b3Cats[2]).laowu$isInDuel()
+				|| ((LaowuCatAccess) b3Cats[3]).laowu$isCarried() || b3Cats[3].isNoGravity()) {
+				throw new AssertionError("B3B: Unavailable explicit target hijacked bystander or failed safe landing! third="
 					+ ((LaowuCatAccess) b3Cats[3]).laowu$isInDuel() + ", near=" + ((LaowuCatAccess) b3Cats[2]).laowu$isInDuel());
 			}
 			if (!b3Cats[1].getUUID().equals(((LaowuCatAccess) b3Cats[0]).laowu$getDuelOpponentUuid())) {
 				throw new AssertionError("B3B: Active locked duel was disrupted by third cat!");
 			}
-
-			// ==================== B3C: Explicit Non-Cat Mob (Sheep) Click With Closer Cat Decoy ====================
+			// B3B2: Pure open-air throw & Elder Whisper during locked Cat-vs-Cat duel MUST NOT hijack duelists!
 			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
 			ServerLevel level = (ServerLevel) player.level();
-			((LaowuCatAccess) b3Cats[0]).laowu$endCatDuel(false);
-			((LaowuCatAccess) b3Cats[1]).laowu$endCatDuel(false);
+			b3Cats[2].setPos(base.getX() + 0.5, base.getY(), base.getZ() + 1.5);
+			b3Cats[3].setOrderedToSit(true);
+			b3Cats[3].setPos(base.getX() - 4.5, base.getY(), base.getZ() - 2.0);
+			player.teleportTo(base.getX() + 0.5, base.getY(), base.getZ() + 0.5);
+			player.setYRot(0.0F);
+			player.setXRot(5.0F);
+			LaowuCarryHandler.tryGrabCat(player, b3Cats[2]);
+			LaowuCarryHandler.throwCarriedCat(player, null);
+		});
+		context.waitTicks(10);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			if (!b3Cats[1].getUUID().equals(((LaowuCatAccess) b3Cats[0]).laowu$getDuelOpponentUuid())
+				|| !b3Cats[0].getUUID().equals(((LaowuCatAccess) b3Cats[1]).laowu$getDuelOpponentUuid())
+				|| ((LaowuCatAccess) b3Cats[2]).laowu$isInDuel()) {
+				throw new AssertionError("B3B2: Open-air throw hijacked active Cat-vs-Cat locked duel!");
+			}
+			ItemStack whisper = new ItemStack(LaowuBlocksAndItems.ELDER_WHISPER);
+			player.setItemInHand(InteractionHand.MAIN_HAND, whisper);
+			whisper.use(level, player, InteractionHand.MAIN_HAND);
+			player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+			if (!b3Cats[1].getUUID().equals(((LaowuCatAccess) b3Cats[0]).laowu$getDuelOpponentUuid())
+				|| !b3Cats[0].getUUID().equals(((LaowuCatAccess) b3Cats[1]).laowu$getDuelOpponentUuid())) {
+				throw new AssertionError("B3B2: Elder Whisper disrupted active Cat-vs-Cat locked duel!");
+			}
+
+			// ==================== B3C: Explicit Non-Cat Mob (Sheep) Click With Closer Cat Decoy ====================
+			for (Cat c : b3Cats) {
+				((LaowuCatAccess) c).laowu$endCatDuel(false);
+				((LaowuCatAccess) c).laowu$startAction(LaowuActionState.IDLE, 1);
+			}
 			b3Cats[1].discard();
+			b3Cats[2].setOrderedToSit(true);
+			b3Cats[3].setOrderedToSit(true);
+			b3Cats[3].setPos(base.getX() - 4.0, base.getY(), base.getZ() + 2.0);
 
 			Sheep sheep = EntityTypes.SHEEP.create(level, EntitySpawnReason.COMMAND);
 			sheep.setPos(base.getX() + 0.5, base.getY(), base.getZ() + 4.4);
 			sheep.setNoAi(true);
+			var sheepHp = sheep.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH);
+			if (sheepHp != null) sheepHp.setBaseValue(60.0);
+			sheep.setHealth(60.0F);
 			level.addFreshEntity(sheep);
 			b3SheepRef[0] = sheep;
 			sheepTargetIdRef[0] = sheep.getId();
 
 			b3Cats[2].setPos(base.getX() + 1.8, base.getY(), base.getZ() + 1.2);
+			b3Cats[0].setHealth(b3Cats[0].getMaxHealth());
+			catAIdRef[0] = b3Cats[0].getId();
 			LaowuCarryHandler.tryGrabCat(player, b3Cats[0]);
 		});
 		context.waitTicks(2);
@@ -1788,14 +1953,141 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 		});
 		context.waitTicks(10);
 		singleplayer.getServer().runOnServer(server -> {
-			if (b3Cats[0].getTarget() != b3SheepRef[0] || !((LaowuCatAccess) b3Cats[0]).laowu$isSingleThreadLocked()) {
+			if (b3Cats[0].getTarget() != b3SheepRef[0] || !((LaowuCatAccess) b3Cats[0]).laowu$isSingleThreadLocked()
+				|| !((LaowuCatAccess) b3Cats[0]).laowu$isBusyInLockedFight()) {
 				throw new AssertionError("B3C: Explicit non-cat Mob click failed! target=" + b3Cats[0].getTarget()
 					+ ", duel=" + ((LaowuCatAccess) b3Cats[0]).laowu$isInDuel());
 			}
 			if (((LaowuCatAccess) b3Cats[2]).laowu$isInDuel()) {
 				throw new AssertionError("B3C: Closer cat decoy was wrongly engaged instead of clicked Sheep!");
 			}
+
+			// ==================== B3D: Second Cat Thrown Explicitly at Cat A (Locked on Living Sheep!) MUST Fail Safely ====================
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			b3SheepRef[0].setHealth(b3SheepRef[0].getMaxHealth()); // keep sheep healthy & alive
+			b3Cats[0].setPos(base.getX() + 0.5, base.getY(), base.getZ() + 3.2);
+			b3SheepRef[0].setPos(base.getX() + 0.5, base.getY(), base.getZ() + 9.2); // alive & within 16m, outside 4.5m air-throw box around A!
+			b3Cats[3].setOrderedToSit(false);
+			b3Cats[3].setPos(base.getX() + 1.6, base.getY(), base.getZ() + 2.0); // close free bystander!
+			b3Cats[2].setOrderedToSit(false);
+			if (!LaowuCarryHandler.tryGrabCat(player, b3Cats[2])) {
+				throw new AssertionError("B3D: Failed grabbing cat B (b3Cats[2])");
+			}
+		});
+		context.waitTicks(2);
+		context.runOnClient(mc -> {
+			Entity catA = mc.level.getEntity(catAIdRef[0]);
+			mc.gameMode.interact(mc.player, catA, new EntityHitResult(catA), InteractionHand.MAIN_HAND);
+		});
+		context.waitTicks(8);
+		singleplayer.getServer().runOnServer(server -> {
+			if (b3Cats[0].getTarget() != b3SheepRef[0] || !b3SheepRef[0].isAlive()
+				|| ((LaowuCatAccess) b3Cats[0]).laowu$isInDuel()
+				|| !((LaowuCatAccess) b3Cats[0]).laowu$isBusyInLockedFight()
+				|| ((LaowuCatAccess) b3Cats[2]).laowu$isInDuel()
+				|| ((LaowuCatAccess) b3Cats[2]).laowu$isCarried() || b3Cats[2].isNoGravity()
+				|| ((LaowuCatAccess) b3Cats[3]).laowu$isInDuel()) {
+				throw new AssertionError("B3D: Explicit throw hijacked cat A locked on living Sheep or bystander! A.target="
+					+ b3Cats[0].getTarget() + ", A.duel=" + ((LaowuCatAccess) b3Cats[0]).laowu$isInDuel()
+					+ ", B.duel=" + ((LaowuCatAccess) b3Cats[2]).laowu$isInDuel()
+					+ ", C.duel=" + ((LaowuCatAccess) b3Cats[3]).laowu$isInDuel());
+			}
+
+			// ==================== B3E: Pure Air Throw, Elder Whisper & External Target Hijack Guard on Sheep-Locked A ====================
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			b3SheepRef[0].setHealth(b3SheepRef[0].getMaxHealth());
+			b3Cats[0].setPos(base.getX() + 0.5, base.getY(), base.getZ() + 3.0);
+			b3SheepRef[0].setPos(base.getX() + 0.5, base.getY(), base.getZ() + 10.5);
+			b3Cats[3].setPos(base.getX() - 6.0, base.getY(), base.getZ() - 3.0); // keep bystander out of open-air cone
+			player.teleportTo(base.getX() + 0.5, base.getY(), base.getZ() + 0.5);
+			player.setYRot(0.0F);
+			player.setXRot(5.0F);
+			LaowuCarryHandler.tryGrabCat(player, b3Cats[2]);
+			LaowuCarryHandler.throwCarriedCat(player, null); // pure air throw right toward locked Cat A!
+		});
+		context.waitTicks(14);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			if (b3Cats[0].getTarget() != b3SheepRef[0] || ((LaowuCatAccess) b3Cats[0]).laowu$isInDuel()
+				|| ((LaowuCatAccess) b3Cats[2]).laowu$isInDuel()) {
+				throw new AssertionError("B3E: Open-air throw hijacked cat A locked on Sheep!");
+			}
+			// Engine-level setTarget guard while locked on Sheep: external non-cat target switch MUST be ignored!
+			Sheep decoySheep = EntityTypes.SHEEP.create(level, EntitySpawnReason.COMMAND);
+			decoySheep.setPos(base.getX() + 2.5, base.getY(), base.getZ() + 3.0);
+			decoySheep.setNoAi(true);
+			level.addFreshEntity(decoySheep);
+			b3Cats[0].setTarget(decoySheep);
+			if (b3Cats[0].getTarget() != b3SheepRef[0]) {
+				throw new AssertionError("B3E: Engine setTarget guard allowed switching locked Cat A to another mob!");
+			}
+			decoySheep.discard();
+
+			// Elder Whisper while A is locked on Sheep -> A keeps fighting Sheep (neither duel nor confused)!
+			ItemStack whisper = new ItemStack(LaowuBlocksAndItems.ELDER_WHISPER);
+			player.setItemInHand(InteractionHand.MAIN_HAND, whisper);
+			whisper.use(level, player, InteractionHand.MAIN_HAND);
+			player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+			if (b3Cats[0].getTarget() != b3SheepRef[0]
+				|| ((LaowuCatAccess) b3Cats[0]).laowu$isInDuel()
+				|| ((LaowuCatAccess) b3Cats[0]).laowu$getActionState() == LaowuActionState.CONFUSED) {
+				throw new AssertionError("B3E: Elder Whisper hijacked/confused cat A locked on Sheep!");
+			}
+
+			// ==================== B3F: After Sheep Dies, Lock Releases, B Challenges A, & Same-Tick Dual-Throw Contention ====================
 			b3SheepRef[0].discard();
+		});
+		context.waitTicks(4);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			if (((LaowuCatAccess) b3Cats[0]).laowu$isBusyInLockedFight()
+				|| ((LaowuCatAccess) b3Cats[0]).laowu$isSingleThreadLocked()) {
+				throw new AssertionError("B3F: Cat A failed to release single-thread lock after Sheep ended!");
+			}
+			b3Cats[0].setPos(base.getX() + 0.5, base.getY(), base.getZ() + 4.2);
+			b3Cats[2].setOrderedToSit(false);
+			((LaowuCatAccess) b3Cats[2]).laowu$endCatDuel(false);
+			((LaowuCatAccess) b3Cats[3]).laowu$endCatDuel(false);
+			((LaowuCatAccess) b3Cats[2]).laowu$startAction(LaowuActionState.IDLE, 1);
+			LaowuCarryHandler.tryGrabCat(player, b3Cats[2]);
+		});
+		context.waitTicks(2);
+		context.runOnClient(mc -> {
+			Entity catA = mc.level.getEntity(catAIdRef[0]);
+			mc.gameMode.interact(mc.player, catA, new EntityHitResult(catA), InteractionHand.MAIN_HAND);
+		});
+		context.waitTicks(10);
+		singleplayer.getServer().runOnServer(server -> {
+			if (!((LaowuCatAccess) b3Cats[2]).laowu$isInDuel()
+				|| !((LaowuCatAccess) b3Cats[0]).laowu$isInDuel()
+				|| !b3Cats[0].getUUID().equals(((LaowuCatAccess) b3Cats[2]).laowu$getDuelOpponentUuid())) {
+				throw new AssertionError("B3F: Cat B failed to re-challenge Cat A cleanly after lock released!");
+			}
+			// B3G: Same-tick dual-throw contention on a single free target Cat A -> exactly ONE challenger locks A, second fails safely!
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			for (Cat c : new Cat[]{b3Cats[0], b3Cats[2], b3Cats[3]}) {
+				((LaowuCatAccess) c).laowu$endCatDuel(false);
+				c.setTarget(null);
+				((LaowuCatAccess) c).laowu$startAction(LaowuActionState.IDLE, 1);
+			}
+			b3Cats[0].setPos(base.getX() + 0.5, base.getY(), base.getZ() + 4.0);
+			b3Cats[2].setPos(base.getX() - 0.8, base.getY(), base.getZ() + 2.5);
+			b3Cats[3].setPos(base.getX() + 1.8, base.getY(), base.getZ() + 2.5);
+			((LaowuCatAccess) b3Cats[2]).laowu$launchForcedDuelThrow(player, b3Cats[0].getUUID(), true);
+			((LaowuCatAccess) b3Cats[3]).laowu$launchForcedDuelThrow(player, b3Cats[0].getUUID(), true);
+		});
+		context.waitTicks(6);
+		singleplayer.getServer().runOnServer(server -> {
+			boolean bDuel = ((LaowuCatAccess) b3Cats[2]).laowu$isInDuel();
+			boolean cDuel = ((LaowuCatAccess) b3Cats[3]).laowu$isInDuel();
+			UUID aOpp = ((LaowuCatAccess) b3Cats[0]).laowu$getDuelOpponentUuid();
+			if (!((LaowuCatAccess) b3Cats[0]).laowu$isInDuel() || (bDuel == cDuel)
+				|| (bDuel && !b3Cats[2].getUUID().equals(aOpp))
+				|| (cDuel && !b3Cats[3].getUUID().equals(aOpp))) {
+				throw new AssertionError("B3G: Same-tick dual-throw contention failed exclusivity! bDuel=" + bDuel
+					+ ", cDuel=" + cDuel + ", aOpp=" + aOpp);
+			}
 			for (Cat c : b3Cats) {
 				if (c != null && c.isAlive()) c.discard();
 			}
@@ -1871,12 +2163,23 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 				throw new AssertionError("B4: Carried-only adult cat was illegally dispatched!");
 			}
 			LaowuCarryHandler.putDownGently(player, b4Nest.below());
-			if (!nest.tryStartExpedition(player, ExpeditionTerrain.LOWLAND) || !nest.isAwaitingDeparture()) {
-				throw new AssertionError("B4: Valid grounded adult cat failed to dispatch!");
+			// Kitten nursery nest b4Nest STILL refuses adult dispatch while onlyBaby lives in it (no adult+kitten mixing!)
+			if (nest.tryStartExpedition(player, ExpeditionTerrain.LOWLAND) || nest.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 2) {
+				throw new AssertionError("B4: Kitten nursery nest illegally allowed unbound adult expedition!");
 			}
-			nest.recallEarly(player);
+			// On a separate empty adult nest, the grounded adult dispatches cleanly!
+			BlockPos b4AdultNest = b4Nest.offset(-2, 0, 0);
+			level.setBlock(b4AdultNest, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+			CatNestBlockEntity adultNest = (CatNestBlockEntity) level.getBlockEntity(b4AdultNest);
+			adultNest.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.BREAD, 2));
+			adult.setPos(b4AdultNest.getX() + 0.5, b4AdultNest.getY(), b4AdultNest.getZ() + 1.0);
+			if (!adultNest.tryStartExpedition(player, ExpeditionTerrain.LOWLAND) || !adultNest.isAwaitingDeparture()) {
+				throw new AssertionError("B4: Valid grounded adult cat failed to dispatch from adult nest!");
+			}
+			adultNest.recallEarly(player);
 			b4BabyRef[0].discard();
 			b4AdultRef[0].discard();
+			level.setBlock(b4AdultNest, Blocks.AIR.defaultBlockState(), 3);
 			level.setBlock(b4Nest, Blocks.AIR.defaultBlockState(), 3);
 			level.setBlock(b4Board, Blocks.AIR.defaultBlockState(), 3);
 
@@ -1910,6 +2213,27 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			b2CarriedCatUuidRef[0] = normalCarried.getUUID();
 			b2VanillaNoGravCatUuidRef[0] = vanillaNoGrav.getUUID();
 			b2FloorRef[0] = base;
+
+			// Also set up real disk-persisted adult-exclusive nest & 2-kitten nursery nest to verify across TestWorldSave.open()!
+			BlockPos persistAdultPos = base.offset(-4, 0, 2);
+			BlockPos persistKittenPos = base.offset(-6, 0, 2);
+			level.setBlock(persistAdultPos, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+			level.setBlock(persistKittenPos, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+			CatNestBlockEntity persistAdultNest = (CatNestBlockEntity) level.getBlockEntity(persistAdultPos);
+			CatNestBlockEntity persistKittenNest = (CatNestBlockEntity) level.getBlockEntity(persistKittenPos);
+			Cat pAdult = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			pAdult.tame(player);
+			pAdult.setPos(persistAdultPos.getX() + 0.5, persistAdultPos.getY() + 0.25, persistAdultPos.getZ() + 0.5);
+			level.addFreshEntity(pAdult);
+			persistAdultNest.bindCat(pAdult);
+			for (int k = 0; k < 2; k++) {
+				Cat pk = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+				pk.setAge(-24000);
+				pk.tame(player);
+				pk.setPos(persistKittenPos.getX() + 0.5, persistKittenPos.getY() + 0.21, persistKittenPos.getZ() + 0.5);
+				level.addFreshEntity(pk);
+				persistKittenNest.bindCat(pk);
+			}
 		});
 		context.waitTicks(3);
 	}

@@ -36,7 +36,7 @@ public final class LaowuHissGoal extends Goal {
 	@Override
 	public boolean canUse() {
 		if (cat.isSleeping() || cat.isLying() || cat.isPassenger() || access.laowu$isCarried() || access.laowu$isDeparting()
-			|| access.laowu$isInDuel() || access.laowu$isRestingInNest()) {
+			|| access.laowu$isInDuel() || access.laowu$isRestingInNest() || access.laowu$isBusyInLockedFight()) {
 			return false;
 		}
 		if (access.laowu$getActionState() != LaowuActionState.IDLE || access.laowu$getRetreatTicks() > 0) {

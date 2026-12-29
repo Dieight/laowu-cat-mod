@@ -101,6 +101,10 @@ public final class LaowuCombatGoal extends Goal {
 	@Override
 	public void stop() {
 		cat.getNavigation().stop();
+		LivingEntity target = cat.getTarget();
+		if (target != null && (!target.isAlive() || target.isSpectator() || cat.distanceToSqr(target) >= 256.0)) {
+			cat.setTarget(null);
+		}
 		comboRemaining = 0;
 		pounceWindupTicks = 0;
 		pounceHitApplied = false;
