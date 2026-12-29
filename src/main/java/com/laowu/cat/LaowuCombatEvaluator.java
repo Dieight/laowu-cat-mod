@@ -103,7 +103,7 @@ public final class LaowuCombatEvaluator {
 	/** Safe non-lethal damage cap for cat-vs-cat duels so cats submit & flee instead of dying. */
 	public static float clampNonLethalDuelDamage(float targetHealth, float targetMaxHealth, boolean targetTamed, float rawDamage) {
 		float floor = targetTamed ? Math.max(2.5F, targetMaxHealth * 0.20F) : Math.max(2.0F, targetMaxHealth * 0.18F);
-		if (targetHealth <= floor) {
+		if (targetHealth <= floor + 0.001F) {
 			return 0.0F;
 		}
 		return Math.max(0.0F, Math.min(rawDamage, targetHealth - floor));

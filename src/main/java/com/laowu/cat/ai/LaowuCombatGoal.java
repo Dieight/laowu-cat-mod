@@ -49,6 +49,11 @@ public final class LaowuCombatGoal extends Goal {
 			return false;
 		}
 		LivingEntity target = cat.getTarget();
+		if (target instanceof Cat) {
+			// Cat-vs-cat encounters are strictly handled non-lethally by LaowuDuelGoal
+			cat.setTarget(null);
+			return false;
+		}
 		return target != null && target.isAlive() && !target.isSpectator();
 	}
 
@@ -58,6 +63,10 @@ public final class LaowuCombatGoal extends Goal {
 			return false;
 		}
 		LivingEntity target = cat.getTarget();
+		if (target instanceof Cat) {
+			cat.setTarget(null);
+			return false;
+		}
 		if (target == null || !target.isAlive() || target.isSpectator()) {
 			return false;
 		}
@@ -197,6 +206,15 @@ public final class LaowuCombatGoal extends Goal {
 		}
 		float baseDamage = 3.0F + LaowuTemperament.meleeDamageBonus(laowu);
 		float totalDamage = baseDamage * damageMultiplier;
+		if (target instanceof Cat targetCat) {
+			totalDamage = LaowuCombatEvaluator.clampNonLethalDuelDamage(
+				targetCat.getHealth(), targetCat.getMaxHealth(), targetCat.isTame(), totalDamage
+			);
+			if (totalDamage <= 0.05F) {
+				cat.setTarget(null);
+				return;
+			}
+		}
 		boolean hurt = target.hurtServer(serverLevel, cat.damageSources().mobAttack(cat), totalDamage);
 
 		serverLevel.playSound(null, target.blockPosition(), LaowuSounds.CAT_SWIPE, SoundSource.NEUTRAL,

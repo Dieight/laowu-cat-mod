@@ -4,6 +4,7 @@ import com.laowu.LaowuBlocksAndItems;
 import com.laowu.board.BoardNestEntry;
 import com.laowu.board.DispatchBoardBlock;
 import com.laowu.board.DispatchBoardBlockEntity;
+import com.laowu.board.DispatchBoardMenu;
 import com.laowu.cat.LaowuActionState;
 import com.laowu.cat.LaowuCatAccess;
 import com.laowu.client.gui.CatNestScreen;
@@ -63,6 +64,8 @@ import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * End-to-end deterministic Minecraft 26.4.1 ClientGameTest verifying:
@@ -312,6 +315,7 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 
 			// ==================== v1.1.0 SHOWCASE & REGRESSION (Scenes 06..09) ====================
 			runV110ConnectedNestRestDuelBoardShowcase(singleplayer, context, origin);
+			runV110Round2BlockerRegressions(singleplayer, context, origin);
 
 			// ==================== REGRESSION SUITE (Round 2 & 3 Hardening) ====================
 			runMidDepartureReloadAndRefundRegression(singleplayer, context, origin.offset(-3, 0, 3));
@@ -540,7 +544,16 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(boardPos);
 			if (board == null) throw new AssertionError("Missing board for GUI");
 
-			// Remote terrain select + remote dispatch on nest[2] (which has food + nearby cat!)
+			// Spawn an unbound cat beside nest[2] so remoteDispatch uses its own cat deterministically (never stealing bound cats!)
+			Cat remoteCat = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			if (remoteCat == null) throw new AssertionError("Missing remote dispatch cat");
+			remoteCat.setPos(bigNestPositions[2].getX() + 0.5, bigNestPositions[2].getY(), bigNestPositions[2].getZ() + 1.2);
+			remoteCat.tame(player);
+			remoteCat.setCustomName(Component.literal("奶油老吴"));
+			((LaowuCatAccess) remoteCat).laowu$setLaowuValue(72);
+			level.addFreshEntity(remoteCat);
+
+			// Remote terrain select + remote dispatch on nest[2] (which has food + nearby unbound cat!)
 			CatNestBlockEntity targetNest = (CatNestBlockEntity) level.getBlockEntity(bigNestPositions[2]);
 			targetNest.clearContent();
 			targetNest.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.COOKED_SALMON, 2));
@@ -580,6 +593,400 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			player.teleportTo(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.2);
 		});
 		context.waitTicks(2);
+	}
+
+	/**
+	 * Round-2 Independent Audit Blocker Regressions (real player/GUI/item paths, zero forced combat targets):
+	 * R1) Real GUI Dispatch Board unbind (unique 1->0, non-last 3->2, and final 2->1->0) immediately syncs BOTH
+	 *     open GUI AND client-side world BlockEntityRenderer cachedSummaries.
+	 * R2) Bidirectional Cat <-> Nest rebinding consistency across BOTH directions (A->same nest B, cat B from nest1->nest2),
+	 *     busy expedition refusal, absent/unloaded/reload self-healing, nest break cleanup, and zero ration cross-leakage.
+	 * R3) Full natural Elder Whisper 3-cat duel (no forced target/damage) across 300+ ticks: BOTH tamed cats remain alive,
+	 *     never acquire each other as lethal Mob.target, naturally trade hits -> yield -> flee -> curl into bound nest -> heal!
+	 * R4) Nighttime (isDarkOutside) proactive nest rest trigger on a full-health bound cat with zero restDesireTicks.
+	 */
+	private static void runV110Round2BlockerRegressions(
+		TestSingleplayerContext singleplayer, ClientGameTestContext context, BlockPos origin
+	) {
+		BlockPos base = origin.offset(0, 0, -36);
+		BlockPos uNest1 = base.offset(1, 0, 3);
+		BlockPos uNest2 = base.offset(2, 0, 3);
+		BlockPos uNest3 = base.offset(3, 0, 3);
+		BlockPos uBoard = base.offset(0, 1, 2);
+
+		// -------------------- R1: Real GUI Unbind World-Renderer Sync --------------------
+		singleplayer.getServer().runCommand("difficulty peaceful");
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			for (int dx = -8; dx <= 8; dx++) {
+				for (int dz = -6; dz <= 10; dz++) {
+					level.setBlock(base.offset(dx, -1, dz), Blocks.SMOOTH_QUARTZ.defaultBlockState(), 3);
+					for (int dy = 0; dy <= 4; dy++) {
+						level.setBlock(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+					}
+				}
+			}
+			player.teleportTo(base.getX() + 0.5, base.getY(), base.getZ() + 0.5);
+			player.setYRot(0.0F);
+			player.setXRot(0.0F);
+
+			level.setBlock(uNest1, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+			BlockState boardState = LaowuBlocksAndItems.DISPATCH_BOARD.defaultBlockState()
+				.setValue(DispatchBoardBlock.FACING, Direction.NORTH);
+			level.setBlock(uBoard, boardState, 3);
+			LaowuBlocksAndItems.DISPATCH_BOARD.setPlacedBy(level, uBoard, boardState, player,
+				new ItemStack(LaowuBlocksAndItems.DISPATCH_BOARD_ITEM));
+		});
+		context.waitTicks(10);
+
+		int clientBeforeUnbind = context.computeOnClient(mc ->
+			((DispatchBoardBlockEntity) mc.level.getBlockEntity(uBoard)).getCachedSummaries().size());
+		if (clientBeforeUnbind != 1) {
+			throw new AssertionError("R1: Expected client board cachedSummaries=1 after placement, got " + clientBeforeUnbind);
+		}
+
+		// Real GUI unbind of unique (last) nest: 1 -> 0
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(uBoard), Direction.NORTH, uBoard, false)));
+		context.waitForScreen(DispatchBoardScreen.class);
+		context.waitTicks(2);
+		context.clickScreenButton("laowu.board.btn.unbind");
+		context.waitTicks(4);
+		int guiAfterUniqueUnbind = context.computeOnClient(mc ->
+			((DispatchBoardMenu) mc.player.containerMenu).syncData().entries().size());
+		context.runOnClient(mc -> mc.player.closeContainer());
+		context.waitTicks(8);
+		int serverAfterUniqueUnbind = singleplayer.getServer().computeOnServer(server ->
+			((DispatchBoardBlockEntity) server.overworld().getBlockEntity(uBoard)).getBoundNests().size());
+		int worldAfterUniqueUnbind = context.computeOnClient(mc ->
+			((DispatchBoardBlockEntity) mc.level.getBlockEntity(uBoard)).getCachedSummaries().size());
+		if (guiAfterUniqueUnbind != 0 || serverAfterUniqueUnbind != 0 || worldAfterUniqueUnbind != 0) {
+			throw new AssertionError("R1 unique unbind desync! gui=" + guiAfterUniqueUnbind
+				+ ", server=" + serverAfterUniqueUnbind + ", clientWorld=" + worldAfterUniqueUnbind);
+		}
+
+		// Place 2 more nests (total 3), scan via real GUI, then unbind non-last (3->2), then remaining (2->1->0)
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			level.setBlock(uNest2, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+			level.setBlock(uNest3, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+		});
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(uBoard), Direction.NORTH, uBoard, false)));
+		context.waitForScreen(DispatchBoardScreen.class);
+		context.clickScreenButton("laowu.board.btn.scan");
+		context.waitTicks(4);
+		int worldAfterScan3 = context.computeOnClient(mc ->
+			((DispatchBoardBlockEntity) mc.level.getBlockEntity(uBoard)).getCachedSummaries().size());
+		if (worldAfterScan3 != 3) {
+			throw new AssertionError("R1: Expected clientWorld=3 after GUI scan, got " + worldAfterScan3);
+		}
+		// Unbind first (non-last): 3 -> 2
+		context.clickScreenButton("laowu.board.btn.unbind");
+		context.waitTicks(4);
+		int worldAfter3to2 = context.computeOnClient(mc ->
+			((DispatchBoardBlockEntity) mc.level.getBlockEntity(uBoard)).getCachedSummaries().size());
+		if (worldAfter3to2 != 2) {
+			throw new AssertionError("R1: Expected clientWorld=2 after non-last unbind, got " + worldAfter3to2);
+		}
+		// Unbind 2 -> 1 -> 0
+		context.clickScreenButton("laowu.board.btn.unbind");
+		context.waitTicks(4);
+		int worldAfter2to1 = context.computeOnClient(mc ->
+			((DispatchBoardBlockEntity) mc.level.getBlockEntity(uBoard)).getCachedSummaries().size());
+		context.clickScreenButton("laowu.board.btn.unbind");
+		context.waitTicks(4);
+		context.runOnClient(mc -> mc.player.closeContainer());
+		context.waitTicks(4);
+		int worldAfter1to0 = context.computeOnClient(mc ->
+			((DispatchBoardBlockEntity) mc.level.getBlockEntity(uBoard)).getCachedSummaries().size());
+		if (worldAfter2to1 != 1 || worldAfter1to0 != 0) {
+			throw new AssertionError("R1: Expected clientWorld 2->1->0, got " + worldAfter2to1 + " then " + worldAfter1to0);
+		}
+
+		// -------------------- R2: Bidirectional Cat <-> Nest Rebinding & Anti-Cross-Leakage --------------------
+		final Cat[] rbCats = new Cat[2];
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			level.setBlock(uNest2, Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(uNest3, Blocks.AIR.defaultBlockState(), 3);
+
+			Cat catA = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			Cat catB = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			if (catA == null || catB == null) throw new AssertionError("Missing rebind test cats");
+			catA.setPos(uNest1.getX() + 0.5, uNest1.getY(), uNest1.getZ() + 0.8);
+			catB.setPos(uNest1.getX() + 1.1, uNest1.getY(), uNest1.getZ() + 0.8);
+			catA.tame(player);
+			catB.tame(player);
+			catA.setCustomName(Component.literal("重绑甲"));
+			catB.setCustomName(Component.literal("重绑乙"));
+			((LaowuCatAccess) catA).laowu$setLaowuValue(70);
+			((LaowuCatAccess) catB).laowu$setLaowuValue(75);
+			level.addFreshEntity(catA);
+			level.addFreshEntity(catB);
+			rbCats[0] = catA;
+			rbCats[1] = catB;
+
+			// 2A: Real sneak-right-click on catA then catB near sole nest uNest1 -> catA MUST lose claim!
+			player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+			player.setShiftKeyDown(true);
+			catA.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+			player.closeContainer();
+			catB.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+			player.closeContainer();
+			player.setShiftKeyDown(false);
+
+			CatNestBlockEntity n1 = (CatNestBlockEntity) level.getBlockEntity(uNest1);
+			if (!catB.getUUID().equals(n1.getBoundCatUuid())
+				|| !uNest1.equals(((LaowuCatAccess) catB).laowu$getBoundNestPos())
+				|| ((LaowuCatAccess) catA).laowu$getBoundNestPos() != null) {
+				throw new AssertionError("R2A failed: n1.owner=" + n1.getBoundCatUuid()
+					+ ", A.claim=" + ((LaowuCatAccess) catA).laowu$getBoundNestPos()
+					+ ", B.claim=" + ((LaowuCatAccess) catB).laowu$getBoundNestPos());
+			}
+			// Injure displaced catA -> verify it does NOT rest in catB's nest uNest1!
+			catA.setHealth(6.0F);
+		});
+		context.waitTicks(18);
+		singleplayer.getServer().runOnServer(server -> {
+			if (((LaowuCatAccess) rbCats[0]).laowu$isRestingInNest()) {
+				throw new AssertionError("R2A: Displaced catA illegally rested in catB's nest!");
+			}
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			Cat catA = rbCats[0];
+			Cat catB = rbCats[1];
+			CatNestBlockEntity n1 = (CatNestBlockEntity) level.getBlockEntity(uNest1);
+
+			// 2B: Move catB from uNest1 -> uNest2 while both nests hold distinct rations (no cross-leakage!)
+			level.setBlock(uNest2, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+			CatNestBlockEntity n2 = (CatNestBlockEntity) level.getBlockEntity(uNest2);
+			n1.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.COOKED_SALMON, 3));
+			n2.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.COOKED_COD, 2));
+			if (!n2.bindCat(catB)) {
+				throw new AssertionError("R2B: Expected n2.bindCat(catB) to succeed");
+			}
+			if (n1.getBoundCatUuid() != null || !catB.getUUID().equals(n2.getBoundCatUuid())
+				|| !uNest2.equals(((LaowuCatAccess) catB).laowu$getBoundNestPos())) {
+				throw new AssertionError("R2B bidirectional move failed! n1=" + n1.getBoundCatUuid()
+					+ ", n2=" + n2.getBoundCatUuid() + ", B.claim=" + ((LaowuCatAccess) catB).laowu$getBoundNestPos());
+			}
+			if (!n1.getItem(CatNestBlockEntity.SLOT_FOOD).is(Items.COOKED_SALMON)
+				|| !n2.getItem(CatNestBlockEntity.SLOT_FOOD).is(Items.COOKED_COD)) {
+				throw new AssertionError("R2B: Rations leaked across nests!");
+			}
+
+			// 2C: Busy/expedition nest MUST refuse rebinding to another cat!
+			if (!n1.bindCat(catA) || !n1.tryStartExpedition(player, ExpeditionTerrain.LOWLAND)) {
+				throw new AssertionError("R2C: Failed to start expedition on n1");
+			}
+			if (n1.bindCat(catB)) {
+				throw new AssertionError("R2C: Departing nest illegally allowed rebinding to catB!");
+			}
+			n1.acceptDepartingCat(catA);
+			catA.remove(Entity.RemovalReason.DISCARDED);
+			if (!n1.isExpeditionActive() || n1.bindCat(catB)) {
+				throw new AssertionError("R2C: Active expedition nest illegally allowed rebinding to catB!");
+			}
+			n1.recallEarly(player);
+			// Locate restored catA
+			Cat restoredA = (Cat) level.getEntity(n1.getBoundCatUuid());
+			if (restoredA == null) throw new AssertionError("R2C: Missing restored catA");
+			rbCats[0] = restoredA;
+
+			// 2D: Stale binding self-healing (simulating chunk unload / reload mismatch in BOTH directions!)
+			// Direction 1: catA claims uNest2 even though uNest2 owns catB -> must self-heal to null!
+			((LaowuCatAccess) restoredA).laowu$setBoundNestPos(uNest2);
+			TagValueOutput outA = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
+			restoredA.saveWithoutId(outA);
+			restoredA.load(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), outA.buildResult()));
+		});
+		context.waitTicks(4);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			Cat catA = rbCats[0];
+			Cat catB = rbCats[1];
+			CatNestBlockEntity n1 = (CatNestBlockEntity) level.getBlockEntity(uNest1);
+			CatNestBlockEntity n2 = (CatNestBlockEntity) level.getBlockEntity(uNest2);
+			if (((LaowuCatAccess) catA).laowu$getBoundNestPos() != null) {
+				throw new AssertionError("R2D: Stale cat->nest claim failed to self-heal after reload: "
+					+ ((LaowuCatAccess) catA).laowu$getBoundNestPos());
+			}
+			if (n1.getBoundCatUuid() != null) {
+				throw new AssertionError("R2D: Stale nest->cat claim failed to self-heal when cat moved: "
+					+ n1.getBoundCatUuid());
+			}
+
+			// 2E: Breaking bound nest uNest2 MUST immediately clear catB.boundNestPos!
+			level.destroyBlock(uNest2, true);
+			if (((LaowuCatAccess) catB).laowu$getBoundNestPos() != null) {
+				throw new AssertionError("R2E: Breaking bound nest failed to clear catB.boundNestPos!");
+			}
+			// Clean up R2 cats so they don't enter R3 arena
+			catA.discard();
+			catB.discard();
+			level.setBlock(uNest1, Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(uBoard, Blocks.AIR.defaultBlockState(), 3);
+		});
+
+		// -------------------- R3: Natural Real-Item 3-Cat Duel Non-Lethal -> Retreat -> Heal --------------------
+		BlockPos duelBase = origin.offset(0, 0, -72);
+		BlockPos dNestA = duelBase.offset(1, 0, 3);
+		BlockPos dNestB = duelBase.offset(-4, 0, 6);
+		final Cat[] dCats = new Cat[3];
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			for (int dx = -8; dx <= 8; dx++) {
+				for (int dz = -4; dz <= 10; dz++) {
+					level.setBlock(duelBase.offset(dx, -1, dz), Blocks.SMOOTH_QUARTZ.defaultBlockState(), 3);
+					for (int dy = 0; dy <= 4; dy++) {
+						level.setBlock(duelBase.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+					}
+				}
+			}
+			level.setBlock(dNestA, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+			level.setBlock(dNestB, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+
+			Cat catA = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			Cat catB = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			Cat catC = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			if (catA == null || catB == null || catC == null) throw new AssertionError("Missing duel regression cats");
+
+			catA.setPos(duelBase.getX() + 1.0, duelBase.getY(), duelBase.getZ() + 4.0);
+			catB.setPos(duelBase.getX() + 1.8, duelBase.getY(), duelBase.getZ() + 4.2);
+			catC.setPos(duelBase.getX() + 5.0, duelBase.getY(), duelBase.getZ() + 6.0);
+			for (Cat c : new Cat[]{catA, catB, catC}) {
+				c.tame(player);
+				c.setOrderedToSit(false);
+			}
+			catA.setCustomName(Component.literal("实战甲"));
+			catB.setCustomName(Component.literal("实战乙"));
+			catC.setCustomName(Component.literal("旁观丙"));
+			((LaowuCatAccess) catA).laowu$setLaowuValue(95);
+			((LaowuCatAccess) catB).laowu$setLaowuValue(86);
+			((LaowuCatAccess) catC).laowu$setLaowuValue(20);
+			level.addFreshEntity(catA);
+			level.addFreshEntity(catB);
+			level.addFreshEntity(catC);
+			((CatNestBlockEntity) level.getBlockEntity(dNestA)).bindCat(catA);
+			((CatNestBlockEntity) level.getBlockEntity(dNestB)).bindCat(catB);
+			dCats[0] = catA;
+			dCats[1] = catB;
+			dCats[2] = catC;
+
+			player.teleportTo(duelBase.getX() + 0.5, duelBase.getY(), duelBase.getZ() + 0.5);
+			player.setYRot(0.0F);
+			player.setXRot(10.0F);
+			player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(LaowuBlocksAndItems.ELDER_WHISPER));
+		});
+		context.waitTicks(4);
+		singleplayer.getServer().runOnServer(server -> {
+			dCats[0].setHealth(dCats[0].getMaxHealth());
+			dCats[1].setHealth(dCats[1].getMaxHealth() * 0.72F);
+		});
+
+		// Trigger duel exclusively via real player right-click item path (zero forced targets/damage!)
+		context.runOnClient(mc -> mc.gameMode.useItem(mc.player, InteractionHand.MAIN_HAND));
+		context.waitTicks(3);
+		singleplayer.getServer().runOnServer(server -> {
+			if (!((LaowuCatAccess) dCats[0]).laowu$isInDuel()
+				|| !((LaowuCatAccess) dCats[1]).laowu$isInDuel()
+				|| ((LaowuCatAccess) dCats[2]).laowu$getActionState() != LaowuActionState.CONFUSED) {
+				throw new AssertionError("R3: Real Elder Whisper 3-cat pairing failed! A="
+					+ ((LaowuCatAccess) dCats[0]).laowu$isInDuel() + ", B="
+					+ ((LaowuCatAccess) dCats[1]).laowu$isInDuel() + ", C="
+					+ ((LaowuCatAccess) dCats[2]).laowu$getActionState());
+			}
+		});
+
+		// Continuously run 280 real ticks (14 seconds), asserting non-lethal survival, zero Cat-target leakage,
+		// genuine hit exchange, clean duel resolution, retreat, and bound-nest resting/healing!
+		final boolean[] sawHit = new boolean[]{false};
+		final boolean[] sawDuelEnded = new boolean[]{false};
+		final boolean[] sawNestRest = new boolean[]{false};
+		final float[] minHpB = new float[]{Float.MAX_VALUE};
+		final float[] initialHpB = new float[]{0.0F};
+		singleplayer.getServer().runOnServer(server -> initialHpB[0] = dCats[1].getHealth());
+
+		for (int step = 0; step < 28; step++) {
+			context.waitTicks(10);
+			singleplayer.getServer().runOnServer(server -> {
+				Cat a = dCats[0];
+				Cat b = dCats[1];
+				if (!a.isAlive() || !b.isAlive()) {
+					throw new AssertionError("R3 CRITICAL: Tamed cat died during natural duel! A="
+						+ a.getHealth() + "/" + a.isAlive() + ", B=" + b.getHealth() + "/" + b.isAlive());
+				}
+				if (a.getTarget() instanceof Cat || b.getTarget() instanceof Cat) {
+					throw new AssertionError("R3: Cat acquired another Cat as lethal Mob.target! A.target="
+						+ a.getTarget() + ", B.target=" + b.getTarget());
+				}
+				if (a.getHealth() < a.getMaxHealth() - 0.1F || b.getHealth() < initialHpB[0] - 0.1F) {
+					sawHit[0] = true;
+				}
+				minHpB[0] = Math.min(minHpB[0], b.getHealth());
+				if (!((LaowuCatAccess) a).laowu$isInDuel() && !((LaowuCatAccess) b).laowu$isInDuel()) {
+					sawDuelEnded[0] = true;
+				}
+				if (((LaowuCatAccess) a).laowu$isRestingInNest() || ((LaowuCatAccess) b).laowu$isRestingInNest()) {
+					sawNestRest[0] = true;
+				}
+			});
+		}
+
+		// Give injured loser extra 60 ticks if needed to confirm actual HP recovery in bound nest
+		context.waitTicks(60);
+		singleplayer.getServer().runOnServer(server -> {
+			Cat a = dCats[0];
+			Cat b = dCats[1];
+			if (!a.isAlive() || !b.isAlive() || a.getHealth() < 4.0F || b.getHealth() < 4.0F) {
+				throw new AssertionError("R3 final survival check failed! A=" + a.getHealth() + ", B=" + b.getHealth());
+			}
+			if (!sawHit[0]) {
+				throw new AssertionError("R3: Expected real duel slaps to land during natural 3-cat duel");
+			}
+			if (!sawDuelEnded[0]) {
+				throw new AssertionError("R3: Expected duel to conclude cleanly within continuous run");
+			}
+			if (((LaowuCatAccess) a).laowu$isRestingInNest() || ((LaowuCatAccess) b).laowu$isRestingInNest()) {
+				sawNestRest[0] = true;
+			}
+			if (!sawNestRest[0]) {
+				throw new AssertionError("R3: Expected surviving cat to naturally enter bound-nest NEST_REST after duel");
+			}
+			if (b.getHealth() <= minHpB[0] + 0.25F && b.getHealth() < b.getMaxHealth() - 0.5F) {
+				throw new AssertionError("R3: Expected injured cat B to recover HP in its bound nest! min="
+					+ minHpB[0] + ", final=" + b.getHealth());
+			}
+
+			// -------------------- R4: Nighttime (isDarkOutside) Proactive Nest Rest Trigger --------------------
+			a.setHealth(a.getMaxHealth());
+			((LaowuCatAccess) a).laowu$setRestDesireTicks(0);
+			((LaowuCatAccess) a).laowu$setRestingInNest(false);
+			a.setPos(dNestA.getX() + 0.5, dNestA.getY() + 0.25, dNestA.getZ() + 0.5);
+		});
+		singleplayer.getServer().runCommand("time set 18000");
+		context.waitTicks(20);
+		singleplayer.getServer().runOnServer(server -> {
+			if (!server.overworld().isDarkOutside()) {
+				throw new AssertionError("R4: Expected time=18000 to report isDarkOutside()=true");
+			}
+			if (!((LaowuCatAccess) dCats[0]).laowu$isRestingInNest()) {
+				throw new AssertionError("R4: Full-health bound cat failed to enter NEST_REST at night!");
+			}
+			// Restore clean state & teleport back to origin
+			for (Cat c : dCats) c.discard();
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+			player.teleportTo(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.2);
+		});
+		singleplayer.getServer().runCommand("time set 6000");
+		singleplayer.getServer().runCommand("difficulty normal");
+		context.waitTicks(4);
 	}
 
 	/**

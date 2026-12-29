@@ -43,10 +43,15 @@ class CombatEvaluatorAndV110Test {
 		assertTrue(injured.mustYieldDuel(), "Injured cat at <=28% HP must yield cat duel safely");
 		assertEquals(LaowuCombatEvaluator.TacticalDecision.RETREAT, injured.decision());
 
-		// Non-lethal damage clamp must NEVER drop a tamed or wild cat to lethal HP
+		// Non-lethal damage clamp must NEVER drop a tamed or wild cat to lethal HP even under extreme spikes
 		float clampedTamed = LaowuCombatEvaluator.clampNonLethalDuelDamage(5.0F, 18.0F, true, 10.0F);
 		assertTrue(5.0F - clampedTamed >= 3.5F, "Tamed cat HP after duel strike must stay safely above floor");
 		assertEquals(0.0F, LaowuCombatEvaluator.clampNonLethalDuelDamage(3.0F, 18.0F, true, 5.0F));
+		float extremeSpike = LaowuCombatEvaluator.clampNonLethalDuelDamage(22.88F, 22.88F, true, 999.0F);
+		assertTrue(22.88F - extremeSpike >= 4.55F, "Extreme cat-to-cat hit must still preserve safe floor");
+		float afterFloor = 22.88F - extremeSpike;
+		assertEquals(0.0F, LaowuCombatEvaluator.clampNonLethalDuelDamage(afterFloor, 22.88F, true, 10.0F),
+			"Repeated strikes at floor must deal 0 damage");
 		float clampedWild = LaowuCombatEvaluator.clampNonLethalDuelDamage(3.5F, 10.0F, false, 6.0F);
 		assertTrue(3.5F - clampedWild >= 2.0F, "Wild cat HP after duel strike must stay safely non-lethal");
 	}

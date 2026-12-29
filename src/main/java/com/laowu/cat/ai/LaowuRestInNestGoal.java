@@ -5,6 +5,7 @@ import com.laowu.LaowuBlocksAndItems;
 import com.laowu.LaowuSounds;
 import com.laowu.cat.LaowuActionState;
 import com.laowu.cat.LaowuCatAccess;
+import com.laowu.nest.CatNestBlockEntity;
 import java.util.EnumSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -150,6 +151,11 @@ public final class LaowuRestInNestGoal extends Goal {
 			return false;
 		}
 		BlockState state = cat.level().getBlockState(pos);
-		return state.is(LaowuBlocksAndItems.CAT_NEST);
+		if (!state.is(LaowuBlocksAndItems.CAT_NEST)) {
+			return false;
+		}
+		// Strictly verify mutual 1-to-1 ownership so a displaced cat never rests in another cat's nest
+		return cat.level().getBlockEntity(pos) instanceof CatNestBlockEntity nest
+			&& cat.getUUID().equals(nest.getBoundCatUuid());
 	}
 }

@@ -121,6 +121,22 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			nest.setChanged();
 		}
 
+		// Nest-side bidirectional binding self-healing: if bound cat died or moved to a different nest while
+		// this nest's chunk was unloaded, cleanly drop the stale binding without touching food or loot.
+		if (!nest.expeditionActive && !nest.awaitingDeparture && nest.boundCatUuid != null) {
+			Entity boundEntity = serverLevel.getEntity(nest.boundCatUuid);
+			if (boundEntity instanceof Cat loadedCat) {
+				if (!loadedCat.isAlive()) {
+					nest.clearBindingRecordOnly(nest.boundCatUuid);
+				} else {
+					BlockPos catClaim = ((LaowuCatAccess) loadedCat).laowu$getBoundNestPos();
+					if (catClaim == null || !nest.worldPosition.equals(catClaim)) {
+						nest.clearBindingRecordOnly(nest.boundCatUuid);
+					}
+				}
+			}
+		}
+
 		// Mid-departure supervision: resume departing cat after reload, or cleanly cancel + refund on timeout
 		if (nest.awaitingDeparture) {
 			if (nest.departingCatUuid == null) {
@@ -183,7 +199,10 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		}
 
 		LaowuCatAccess access = (LaowuCatAccess) cat;
-		bindCat(cat);
+		if (!bindCat(cat)) {
+			player.sendOverlayMessage(Component.translatable("laowu.nest.msg.no_cat").withStyle(ChatFormatting.RED));
+			return false;
+		}
 		int laowuVal = access.laowu$getLaowuValue();
 		int duration = food.effectiveDurationTicks(terrain, laowuVal, LaowuTemperament.expeditionSpeedMultiplier(laowuVal));
 
@@ -436,6 +455,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		access.laowu$cancelDeparture();
 		access.laowu$setWearingPack(false);
 		access.laowu$setBoundNestPos(this.worldPosition);
+		this.boundCatUuid = cat.getUUID();
 		if (laowuDelta != 0) {
 			access.laowu$adjustLaowuValue(laowuDelta);
 		}
@@ -570,22 +590,86 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		setChanged();
 	}
 
-	public void bindCat(Cat cat) {
+	/** Returns true if {@code cat} may safely be bound to this nest without disrupting an active expedition. */
+	public boolean canBindCat(Cat cat) {
+		if ((this.expeditionActive || this.awaitingDeparture)
+			&& (this.boundCatUuid == null || !this.boundCatUuid.equals(cat.getUUID()))) {
+			return false;
+		}
+		LaowuCatAccess access = (LaowuCatAccess) cat;
+		BlockPos prev = access.laowu$getBoundNestPos();
+		if (access.laowu$isDeparting() && !this.worldPosition.equals(prev)) {
+			return false;
+		}
+		if (this.level instanceof ServerLevel serverLevel && prev != null && !prev.equals(this.worldPosition)
+			&& serverLevel.isLoaded(prev)
+			&& serverLevel.getBlockEntity(prev) instanceof CatNestBlockEntity prevNest
+			&& (prevNest.expeditionActive || prevNest.awaitingDeparture)) {
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * Establishes a strict 1-to-1 bidirectional binding between {@code cat} and this nest:
+	 * - Refuses if either this nest or the cat's old nest is actively away/departing for another expedition.
+	 * - Displaces this nest's previous bound cat (immediately if loaded; via cat-tick self-healing if unloaded).
+	 * - Clears {@code cat}'s previous nest binding (immediately if loaded; via nest-tick self-healing if unloaded).
+	 */
+	public boolean bindCat(Cat cat) {
+		if (!canBindCat(cat)) {
+			return false;
+		}
+		UUID newUuid = cat.getUUID();
+		UUID oldUuid = this.boundCatUuid;
+
+		// 1) Displace any previous cat bound to THIS nest so two cats never claim the same nest
+		if (oldUuid != null && !oldUuid.equals(newUuid)) {
+			if (this.level instanceof ServerLevel serverLevel) {
+				Entity oldEntity = serverLevel.getEntity(oldUuid);
+				if (oldEntity instanceof Cat oldCat) {
+					LaowuCatAccess oldAccess = (LaowuCatAccess) oldCat;
+					if (this.worldPosition.equals(oldAccess.laowu$getBoundNestPos())) {
+						oldAccess.laowu$setBoundNestPos(null);
+						oldAccess.laowu$setRestingInNest(false);
+					}
+				}
+			}
+			if (oldUuid.equals(this.candidateCatUuid)) {
+				this.candidateCatUuid = null;
+				this.candidateCatName = "";
+			}
+		}
+
+		// 2) Unlink this cat from any DIFFERENT old nest it previously belonged to (never leaking food/loot)
 		if (this.level instanceof ServerLevel serverLevel) {
 			BlockPos prev = ((LaowuCatAccess) cat).laowu$getBoundNestPos();
 			if (prev != null && !prev.equals(this.worldPosition) && serverLevel.isLoaded(prev)
 				&& serverLevel.getBlockEntity(prev) instanceof CatNestBlockEntity otherNest
-				&& cat.getUUID().equals(otherNest.boundCatUuid)) {
-				otherNest.boundCatUuid = null;
-				otherNest.boundCatName = "";
-				otherNest.setChanged();
+				&& newUuid.equals(otherNest.boundCatUuid)) {
+				otherNest.clearBindingRecordOnly(newUuid);
 			}
 		}
+
+		// 3) Write symmetric new 1-to-1 binding
 		((LaowuCatAccess) cat).laowu$setBoundNestPos(this.worldPosition);
-		this.boundCatUuid = cat.getUUID();
+		this.boundCatUuid = newUuid;
 		this.boundCatName = cat.hasCustomName() ? cat.getCustomName().getString() : Component.translatable("laowu.default_cat_name").getString();
 		this.boundCatLaowu = ((LaowuCatAccess) cat).laowu$getLaowuValue();
 		rememberCandidateCat(cat);
+		setChanged();
+		return true;
+	}
+
+	private void clearBindingRecordOnly(UUID expectedCatUuid) {
+		if (expectedCatUuid.equals(this.boundCatUuid)) {
+			this.boundCatUuid = null;
+			this.boundCatName = "";
+		}
+		if (expectedCatUuid.equals(this.candidateCatUuid)) {
+			this.candidateCatUuid = null;
+			this.candidateCatName = "";
+		}
 		setChanged();
 	}
 
@@ -594,7 +678,12 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			Entity entity = serverLevel.getEntity(this.boundCatUuid);
 			if (entity instanceof Cat cat && this.worldPosition.equals(((LaowuCatAccess) cat).laowu$getBoundNestPos())) {
 				((LaowuCatAccess) cat).laowu$setBoundNestPos(null);
+				((LaowuCatAccess) cat).laowu$setRestingInNest(false);
 			}
+		}
+		if (this.boundCatUuid != null && this.boundCatUuid.equals(this.candidateCatUuid)) {
+			this.candidateCatUuid = null;
+			this.candidateCatName = "";
 		}
 		this.boundCatUuid = null;
 		this.boundCatName = "";
@@ -721,19 +810,27 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 
 	@Nullable
 	private Cat findEligibleCat(Level level, Player owner) {
-		// Prefer this nest's bound cat first if alive, owned, and within 16 blocks
+		// 1) If this nest is bound to a specific cat, strongly honor that 1-to-1 ownership
 		if (this.boundCatUuid != null && level instanceof ServerLevel serverLevel) {
 			Entity bound = serverLevel.getEntity(this.boundCatUuid);
-			if (bound instanceof Cat cat && cat.isAlive() && cat.isTame() && cat.isOwnedBy(owner)
-				&& !((LaowuCatAccess) cat).laowu$isDeparting()
-				&& this.worldPosition.distToCenterSqr(cat.position()) <= 256.0) {
-				return cat;
+			if (bound instanceof Cat cat && cat.isAlive()) {
+				if (cat.isTame() && cat.isOwnedBy(owner) && !((LaowuCatAccess) cat).laowu$isDeparting()
+					&& this.worldPosition.distToCenterSqr(cat.position()) <= 256.0) {
+					return cat;
+				}
+				// Bound cat is alive elsewhere/out of range -> do NOT steal another cat silently
+				return null;
 			}
 		}
+		// 2) Otherwise select only nearby UNBOUND cats (never steal a cat bound to another nest!)
 		AABB area = new AABB(this.worldPosition).inflate(10.0, 5.0, 10.0);
-		List<Cat> cats = level.getEntitiesOfClass(Cat.class, area, c ->
-			c.isAlive() && c.isTame() && c.isOwnedBy(owner) && !((LaowuCatAccess) c).laowu$isDeparting()
-		);
+		List<Cat> cats = level.getEntitiesOfClass(Cat.class, area, c -> {
+			if (!c.isAlive() || !c.isTame() || !c.isOwnedBy(owner) || ((LaowuCatAccess) c).laowu$isDeparting()) {
+				return false;
+			}
+			BlockPos otherBound = ((LaowuCatAccess) c).laowu$getBoundNestPos();
+			return otherBound == null || otherBound.equals(this.worldPosition);
+		});
 		if (cats.isEmpty()) {
 			return null;
 		}
@@ -752,24 +849,55 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 	@Nullable
 	public static CatNestBlockEntity findNearestNestForCat(Level level, Cat cat, int radius) {
 		LaowuCatAccess access = (LaowuCatAccess) cat;
-		BlockPos bound = access.laowu$getBoundNestPos();
-		if (bound != null && bound.closerThan(cat.blockPosition(), radius + 4)
-			&& level.getBlockEntity(bound) instanceof CatNestBlockEntity boundNest) {
-			return boundNest;
-		}
 		BlockPos center = cat.blockPosition();
-		CatNestBlockEntity best = null;
-		double bestDist = Double.MAX_VALUE;
+
+		// Check if cat's existing bound nest is loaded and still genuinely owns this cat
+		CatNestBlockEntity validOwnedBound = null;
+		double ownedDistSqr = Double.MAX_VALUE;
+		BlockPos bound = access.laowu$getBoundNestPos();
+		if (bound != null && level.isLoaded(bound)
+			&& level.getBlockEntity(bound) instanceof CatNestBlockEntity boundNest
+			&& cat.getUUID().equals(boundNest.getBoundCatUuid())) {
+			validOwnedBound = boundNest;
+			ownedDistSqr = bound.distSqr(center);
+		}
+
+		// Scan nearby bindable idle nests (prefer unbound idle nests over displacing another cat's idle nest,
+		// and NEVER select a nest currently away/departing for another cat!)
+		CatNestBlockEntity bestUnbound = null;
+		double bestUnboundDist = Double.MAX_VALUE;
+		CatNestBlockEntity bestAnyBindable = null;
+		double bestAnyDist = Double.MAX_VALUE;
 		for (BlockPos pos : BlockPos.betweenClosed(center.offset(-radius, -3, -radius), center.offset(radius, 3, radius))) {
-			if (level.getBlockEntity(pos) instanceof CatNestBlockEntity nest) {
+			if (!level.isLoaded(pos)) {
+				continue;
+			}
+			if (level.getBlockEntity(pos) instanceof CatNestBlockEntity nest && nest.canBindCat(cat)) {
 				double d2 = pos.distSqr(center);
-				if (d2 < bestDist) {
-					bestDist = d2;
-					best = nest;
+				if (nest.boundCatUuid == null && d2 < bestUnboundDist) {
+					bestUnboundDist = d2;
+					bestUnbound = nest;
+				}
+				if (d2 < bestAnyDist) {
+					bestAnyDist = d2;
+					bestAnyBindable = nest;
 				}
 			}
 		}
-		return best;
+
+		if (validOwnedBound != null) {
+			// If the player walked this cat right onto a closer UNBOUND idle nest (<= 2.5 blocks), allow moving homes cleanly!
+			if (bestUnbound != null && bestUnbound != validOwnedBound
+				&& bestUnboundDist <= 6.25 && bestUnboundDist < ownedDistSqr
+				&& !validOwnedBound.expeditionActive && !validOwnedBound.awaitingDeparture) {
+				return bestUnbound;
+			}
+			if (bound.closerThan(center, radius + 4)) {
+				return validOwnedBound;
+			}
+		}
+
+		return bestUnbound != null ? bestUnbound : bestAnyBindable;
 	}
 
 	public CatNestSyncData createSyncData() {
@@ -804,6 +932,8 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			} else if (this.expeditionActive) {
 				recallEarly(null);
 			}
+			// Always clear bidirectional Cat <-> Nest binding when this nest is broken!
+			unbindCat();
 			Containers.dropContents(serverLevel, pos, this);
 			for (ItemStack queued : this.pendingLoot) {
 				if (!queued.isEmpty()) {

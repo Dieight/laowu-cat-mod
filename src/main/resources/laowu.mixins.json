@@ -3,7 +3,8 @@
   "package": "com.laowu.mixin",
   "compatibilityLevel": "JAVA_25",
   "mixins": [
-    "CatMixin"
+    "CatMixin",
+    "LivingEntityMixin"
   ],
   "injectors": {
     "defaultRequire": 1

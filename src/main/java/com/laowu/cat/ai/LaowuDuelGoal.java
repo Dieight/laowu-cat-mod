@@ -120,7 +120,7 @@ public final class LaowuDuelGoal extends Goal {
 		entryTicks = 0;
 		entryImpulseApplied = false;
 		comboRemaining = 0;
-		if (access.laowu$isInDuel()) {
+		if (access.laowu$isInDuel() && !canContinueToUse()) {
 			access.laowu$endCatDuel(false);
 		}
 	}
@@ -317,7 +317,7 @@ public final class LaowuDuelGoal extends Goal {
 	}
 
 	private void applyNonLethalDuelStrike(Cat opponent, int laowu) {
-		if (!(cat.level() instanceof ServerLevel serverLevel)) {
+		if (!(cat.level() instanceof ServerLevel serverLevel) || !access.laowu$isInDuel()) {
 			return;
 		}
 		float raw = 1.6F + (laowu / 100.0F) * 2.2F;
@@ -325,6 +325,13 @@ public final class LaowuDuelGoal extends Goal {
 			opponent.getHealth(), opponent.getMaxHealth(), opponent.isTame(), raw);
 		if (safeDamage > 0.05F) {
 			opponent.hurtServer(serverLevel, cat.damageSources().mobAttack(cat), safeDamage);
+		}
+		// Never allow a duel slap to leak into vanilla retaliation targeting
+		if (opponent.getLastHurtByMob() instanceof Cat) {
+			opponent.setLastHurtByMob(null);
+		}
+		if (opponent.getTarget() instanceof Cat) {
+			opponent.setTarget(null);
 		}
 		serverLevel.playSound(null, opponent.blockPosition(), LaowuSounds.CAT_SWIPE, SoundSource.NEUTRAL,
 			0.90F, 0.95F + cat.getRandom().nextFloat() * 0.20F);
@@ -335,9 +342,9 @@ public final class LaowuDuelGoal extends Goal {
 		serverLevel.sendParticles(ParticleTypes.CRIT,
 			opponent.getX(), opponent.getY(0.55), opponent.getZ(), 4, 0.22, 0.20, 0.22, 0.04);
 
-		// Check immediately if opponent reached the safe yield line!
+		// Check immediately if opponent reached the safe yield line or must retreat!
 		LaowuCombatEvaluator.Assessment oppEval = evaluateAgainst(opponent, cat, true);
-		if (oppEval.mustYieldDuel()) {
+		if (oppEval.mustYieldDuel() || oppEval.decision() == LaowuCombatEvaluator.TacticalDecision.RETREAT) {
 			((LaowuCatAccess) opponent).laowu$endCatDuel(false);
 			((LaowuCatAccess) opponent).laowu$triggerRetreat(cat, 70);
 			access.laowu$endCatDuel(true);

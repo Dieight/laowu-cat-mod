@@ -36,6 +36,7 @@ public final class DispatchBoardBlockEntity extends BlockEntity implements Exten
 
 	private final List<BlockPos> boundNests = new ArrayList<>();
 	private final List<BoardNestEntry> cachedSummaries = new ArrayList<>();
+	private boolean forceWorldSync;
 	private int refreshTicker;
 
 	public DispatchBoardBlockEntity(BlockPos pos, BlockState state) {
@@ -58,6 +59,7 @@ public final class DispatchBoardBlockEntity extends BlockEntity implements Exten
 			return false;
 		}
 		this.boundNests.add(immutable);
+		this.forceWorldSync = true;
 		setChanged();
 		return true;
 	}
@@ -65,7 +67,9 @@ public final class DispatchBoardBlockEntity extends BlockEntity implements Exten
 	public boolean unbindNest(BlockPos nestPos) {
 		boolean removed = this.boundNests.remove(nestPos);
 		if (removed) {
-			this.cachedSummaries.removeIf(e -> e.nestPos().equals(nestPos));
+			// Do NOT mutate cachedSummaries here; let refreshAndSync diff against the last-synced
+			// client snapshot and force a ClientboundBlockEntityDataPacket update for world renderers.
+			this.forceWorldSync = true;
 			setChanged();
 		}
 		return removed;
@@ -103,7 +107,8 @@ public final class DispatchBoardBlockEntity extends BlockEntity implements Exten
 				fresh.add(BoardNestEntry.unloaded(pos, true));
 			}
 		}
-		if (!fresh.equals(this.cachedSummaries)) {
+		if (this.forceWorldSync || !fresh.equals(this.cachedSummaries)) {
+			this.forceWorldSync = false;
 			this.cachedSummaries.clear();
 			this.cachedSummaries.addAll(fresh);
 			setChanged();

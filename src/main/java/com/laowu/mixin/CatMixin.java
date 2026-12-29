@@ -24,6 +24,7 @@ import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.effect.MobEffectInstance;
@@ -115,17 +116,61 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	@Inject(method = "registerGoals", at = @At("TAIL"))
 	private void laowu$registerGoals(CallbackInfo ci) {
 		Cat self = (Cat) (Object) this;
+		// Replace vanilla Cat's all-damage panic (which panics on mobAttack and breaks Cat Duels)
+		// with environmental-only panic (fire/freezing/drowning), matching combat-capable wolves.
+		this.goalSelector.removeAllGoals(g -> g instanceof TamableAnimal.TamableAnimalPanicGoal);
+		this.goalSelector.addGoal(1, this.new TamableAnimalPanicGoal(1.5, DamageTypeTags.PANIC_ENVIRONMENTAL_CAUSES));
+
 		this.goalSelector.addGoal(1, new LaowuDepartGoal(self));
 		this.goalSelector.addGoal(2, new LaowuRetreatGoal(self));
 		this.goalSelector.addGoal(3, new LaowuConfusedGoal(self));
-		this.goalSelector.addGoal(4, new LaowuDuelGoal(self));
+		this.goalSelector.addGoal(3, new LaowuDuelGoal(self));
 		this.goalSelector.addGoal(4, new LaowuCombatGoal(self));
 		this.goalSelector.addGoal(5, new LaowuRestInNestGoal(self));
 		this.goalSelector.addGoal(6, new LaowuHissGoal(self));
 
-		this.targetSelector.addGoal(1, new OwnerHurtByTargetGoal(self));
-		this.targetSelector.addGoal(2, new OwnerHurtTargetGoal(self));
-		this.targetSelector.addGoal(3, new HurtByTargetGoal(self));
+		this.targetSelector.addGoal(1, new OwnerHurtByTargetGoal(self) {
+			@Override
+			public boolean canUse() {
+				if (CatMixin.this.laowu$isInDuel() || CatMixin.this.laowu$getRetreatTicks() > 0
+					|| CatMixin.this.laowu$isDeparting()) {
+					return false;
+				}
+				LivingEntity owner = self.getOwner();
+				if (owner != null && owner.getLastHurtByMob() instanceof Cat) {
+					return false;
+				}
+				return super.canUse();
+			}
+		});
+		this.targetSelector.addGoal(2, new OwnerHurtTargetGoal(self) {
+			@Override
+			public boolean canUse() {
+				if (CatMixin.this.laowu$isInDuel() || CatMixin.this.laowu$getRetreatTicks() > 0
+					|| CatMixin.this.laowu$isDeparting()) {
+					return false;
+				}
+				LivingEntity owner = self.getOwner();
+				if (owner != null && owner.getLastHurtMob() instanceof Cat) {
+					return false;
+				}
+				return super.canUse();
+			}
+		});
+		this.targetSelector.addGoal(3, new HurtByTargetGoal(self) {
+			@Override
+			public boolean canUse() {
+				if (CatMixin.this.laowu$isInDuel() || CatMixin.this.laowu$getRetreatTicks() > 0
+					|| CatMixin.this.laowu$isDeparting()
+					|| CatMixin.this.laowu$getActionState() == LaowuActionState.CONFUSED) {
+					return false;
+				}
+				if (self.getLastHurtByMob() instanceof Cat) {
+					return false;
+				}
+				return super.canUse();
+			}
+		});
 		this.targetSelector.addGoal(4, new LaowuTerritorialTargetGoal(self));
 	}
 
@@ -216,7 +261,19 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 				}
 			}
 
-			// Consistency guard: validate departing/backpack state against bound CatNest
+			// Hard target isolation: cats NEVER hold another Cat as a lethal Mob.target,
+			// and never retain normal targets during duels or post-duel retreat.
+			if (this.getTarget() instanceof Cat) {
+				this.setTarget(null);
+			}
+			if (this.getLastHurtByMob() instanceof Cat) {
+				this.setLastHurtByMob(null);
+			}
+			if ((this.laowu$isInDuel() || this.laowu$getRetreatTicks() > 0) && this.getTarget() != null) {
+				this.setTarget(null);
+			}
+
+			// Consistency guards: validate departing/backpack & bidirectional Cat <-> Nest binding
 			if (this.level() instanceof ServerLevel serverLevel) {
 				if (this.laowu$isDeparting()) {
 					if (this.laowu$boundNestPos == null) {
@@ -227,8 +284,18 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 							this.laowu$cancelDeparture();
 						}
 					}
-				} else if (this.laowu$isWearingPack()) {
-					this.laowu$setWearingPack(false);
+				} else {
+					if (this.laowu$isWearingPack()) {
+						this.laowu$setWearingPack(false);
+					}
+					// Self-heal stale Cat -> Nest claim if nest was broken, unbound, or rebound while this cat was absent/unloaded
+					if (this.laowu$boundNestPos != null && serverLevel.isLoaded(this.laowu$boundNestPos)) {
+						if (!(serverLevel.getBlockEntity(this.laowu$boundNestPos) instanceof CatNestBlockEntity nest)
+							|| !this.getUUID().equals(nest.getBoundCatUuid())) {
+							this.laowu$boundNestPos = null;
+							this.laowu$restingInNest = false;
+						}
+					}
 				}
 			}
 
@@ -298,20 +365,15 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 		// Sneak + right-click a tamed owned cat -> bind & open nearby/bound Cat Nest Expedition terminal!
 		if (player.isShiftKeyDown() && self.isTame() && self.isOwnedBy(player) && held.isEmpty()) {
-			if (!this.level().isClientSide()) {
-				CatNestBlockEntity nest = CatNestBlockEntity.findNearestNestForCat(this.level(), self, 12);
-				if (nest != null) {
-					nest.bindCat(self);
-					player.openMenu(nest);
-					cir.setReturnValue(InteractionResult.SUCCESS);
-					return;
+			CatNestBlockEntity nest = CatNestBlockEntity.findNearestNestForCat(this.level(), self, 12);
+			if (nest != null && nest.canBindCat(self)) {
+				if (!this.level().isClientSide()) {
+					if (nest.bindCat(self)) {
+						player.openMenu(nest);
+					}
 				}
-			} else {
-				CatNestBlockEntity nest = CatNestBlockEntity.findNearestNestForCat(this.level(), self, 12);
-				if (nest != null) {
-					cir.setReturnValue(InteractionResult.SUCCESS);
-					return;
-				}
+				cir.setReturnValue(InteractionResult.SUCCESS);
+				return;
 			}
 		}
 
@@ -513,6 +575,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 			return;
 		}
 		this.setTarget(null);
+		this.setLastHurtByMob(null);
 		this.laowu$retreatTicks = 0;
 		this.laowu$retreatThreat = null;
 		this.laowu$restingInNest = false;
@@ -533,6 +596,12 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		boolean wasDueling = this.laowu$duelOpponentUuid != null;
 		this.laowu$duelOpponentUuid = null;
 		this.laowu$duelTicksRemaining = 0;
+		if (this.getTarget() instanceof Cat) {
+			this.setTarget(null);
+		}
+		if (this.getLastHurtByMob() instanceof Cat) {
+			this.setLastHurtByMob(null);
+		}
 		if (wasDueling) {
 			this.laowu$duelCooldown = 220;
 			this.laowu$restDesireTicks = Math.max(this.laowu$restDesireTicks, won ? 360 : 520);
@@ -569,6 +638,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	public void laowu$triggerRetreat(@Nullable LivingEntity threat, int durationTicks) {
 		this.laowu$endCatDuel(false);
 		this.setTarget(null);
+		this.setLastHurtByMob(null);
 		this.laowu$restingInNest = false;
 		this.laowu$retreatThreat = threat;
 		this.laowu$retreatTicks = Math.max(20, durationTicks);
