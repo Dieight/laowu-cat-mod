@@ -62,13 +62,13 @@ public final class LaowuHissGoal extends Goal {
 		LaowuCombatEvaluator.Assessment eval = LaowuDuelGoal.evaluateAgainst(cat, found, found instanceof Cat);
 		double dist = cat.distanceTo(found);
 		double growlThreshold = eval.heightFactor() >= 0.14F ? range * 0.85 : range * 0.68;
-		if (dist > growlThreshold && laowu >= 52 && growlCooldown <= 0) {
+		if (dist > growlThreshold && laowu >= 58 && growlCooldown <= 0) {
 			cat.getLookControl().setLookAt(found, 30.0F, 30.0F);
 			if (cat.level() instanceof ServerLevel serverLevel) {
-				float pitch = (cat.isBaby() ? 1.30F : 0.94F) + cat.getRandom().nextFloat() * 0.14F;
-				serverLevel.playSound(null, cat.blockPosition(), LaowuSounds.CAT_GROWL, SoundSource.NEUTRAL, 0.88F, pitch);
+				float pitch = (cat.isBaby() ? 1.26F : 0.96F) + cat.getRandom().nextFloat() * 0.14F;
+				serverLevel.playSound(null, cat.blockPosition(), LaowuSounds.CAT_GROWL, SoundSource.NEUTRAL, 0.85F, pitch);
 			}
-			growlCooldown = 70;
+			growlCooldown = 110;
 			return false;
 		}
 

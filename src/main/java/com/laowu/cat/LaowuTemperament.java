@@ -110,10 +110,10 @@ public final class LaowuTemperament {
 		return 0.35f + (v / 100.0f) * 0.55f; // 0.35 .. 0.90
 	}
 
-	/** Bonus melee damage added on top of cat's base 3.0 attack damage. */
+	/** Bonus melee damage added on top of cat's base 1.5 attack damage. */
 	public static float meleeDamageBonus(int laowuValue) {
 		int v = clamp(laowuValue);
-		return (v / 100.0f) * 4.5f; // +0.0 .. +4.5 -> total 3.0 .. 7.5
+		return (v / 100.0f) * 2.0f; // +0.0 .. +2.0 -> total 1.5 .. 3.5
 	}
 
 	/** Number of rapid paw swipes in a melee combo. */
@@ -126,7 +126,7 @@ public final class LaowuTemperament {
 
 	public static int attackCooldownTicks(int laowuValue) {
 		int v = clamp(laowuValue);
-		return Math.max(8, 22 - (v / 8)); // 22 .. 10 ticks
+		return Math.max(12, 26 - (v / 7)); // 26 .. 12 ticks
 	}
 
 	public static boolean canProactivelyDefend(int laowuValue) {
@@ -150,10 +150,10 @@ public final class LaowuTemperament {
 		return ((v - 45) / 55.0f) * 0.45f;
 	}
 
-	/** Extra rare loot bonus on expeditions from sheer Laowu combat prowess (0.0 .. +0.18). */
+	/** Extra rare loot bonus on expeditions from sheer Laowu combat prowess (0.0 .. +0.10). */
 	public static float expeditionRareBonus(int laowuValue) {
 		int v = clamp(laowuValue);
-		return (v / 100.0f) * 0.18f;
+		return (v / 100.0f) * 0.10f;
 	}
 
 	/** Speed bonus on expeditions for bold high-XM cats (1.0 .. 0.85 duration multiplier). */

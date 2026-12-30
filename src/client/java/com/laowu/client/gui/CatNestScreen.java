@@ -1,6 +1,7 @@
 package com.laowu.client.gui;
 
 import com.laowu.LaowuMod;
+import com.laowu.cat.LaowuCatNames;
 import com.laowu.expedition.ConvertTableCompat;
 import com.laowu.expedition.ExpeditionTerrain;
 import com.laowu.expedition.FoodBonusRegistry;
@@ -76,6 +77,14 @@ public final class CatNestScreen extends AbstractContainerScreen<CatNestMenu> {
 				));
 			}
 		).bounds(this.leftPos + 198, this.topPos + 36, 39, 18).build());
+
+		// Compact "?" help badge explaining keepsake resonance & grab/toss/bind keybinds right inside the GUI
+		Button helpBtn = Button.builder(Component.literal("?"), b -> {})
+			.bounds(this.leftPos + 140, this.topPos + 6, 13, 13)
+			.tooltip(Component.translatable("laowu.guide.nest_help_tooltip"))
+			.build();
+		helpBtn.active = true;
+		this.addRenderableWidget(helpBtn);
 
 		refreshButtonStates();
 	}
@@ -172,7 +181,9 @@ public final class CatNestScreen extends AbstractContainerScreen<CatNestMenu> {
 
 		// Left card: Cat name & hidden-value-derived playful temperament vibe (never raw number!)
 		if (data.hasCandidateCat()) {
-			String rawName = data.catName().isEmpty() ? Component.translatable("laowu.default_cat_name").getString() : data.catName();
+			String rawName = data.catName().isEmpty()
+				? Component.translatable("laowu.default_cat_name").getString()
+				: LaowuCatNames.resolveDisplayString(data.catName());
 			String vibeStr = data.temperamentKey().isEmpty() ? "" : Component.translatable(data.temperamentKey()).getString();
 			String fitVibe = trimToWidth(vibeStr, 62);
 			int vw = this.font.width(fitVibe);
@@ -237,6 +248,52 @@ public final class CatNestScreen extends AbstractContainerScreen<CatNestMenu> {
 		} else {
 			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.sidebar.empty1").getString(), 29), 209, 74, 0xFF7A6D5E, false);
 			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.sidebar.empty2").getString(), 29), 209, 86, 0xFF7A6D5E, false);
+		}
+	}
+
+	@Override
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
+		super.extractRenderState(graphics);
+		int mx = graphics.mouseX();
+		int my = graphics.mouseY();
+		int relX = mx - this.leftPos;
+		int relY = my - this.topPos;
+		ExpeditionTerrain terrain = ExpeditionTerrain.byId(this.selectedTerrainId);
+
+		// Hovering Keepsake label (always) or empty Keepsake slot -> clear in-game Keepsake tutorial tooltip!
+		boolean onKeepsakeLabel = relX >= 172 && relX <= 198 && relY >= 24 && relY <= 36;
+		boolean onEmptyKeepsakeSlot = relX >= 176 && relX <= 194 && relY >= 36 && relY <= 54
+			&& this.menu.getKeepsakeStack().isEmpty();
+		if (onKeepsakeLabel || onEmptyKeepsakeSlot) {
+			List<Component> lines = new ArrayList<>();
+			lines.add(Component.translatable("laowu.guide.keepsake.title").withStyle(ChatFormatting.AQUA));
+			lines.add(Component.translatable("laowu.guide.keepsake.line1").withStyle(ChatFormatting.GRAY));
+			lines.add(Component.translatable("laowu.guide.keepsake.line2").withStyle(ChatFormatting.GRAY));
+			lines.add(Component.translatable("laowu.guide.keepsake.examples." + terrain.key()).withStyle(ChatFormatting.YELLOW));
+			ItemStack keepsake = this.menu.getKeepsakeStack();
+			if (!keepsake.isEmpty()) {
+				if (ConvertTableCompat.isResonantKeepsake(keepsake, terrain)) {
+					lines.add(Component.translatable("laowu.guide.keepsake.active",
+						Component.translatable(terrain.titleTranslationKey())).withStyle(ChatFormatting.GREEN));
+				} else {
+					lines.add(Component.translatable("laowu.guide.keepsake.inactive").withStyle(ChatFormatting.DARK_GRAY));
+				}
+			}
+			graphics.setComponentTooltipForNextFrame(this.font, lines, mx, my);
+			return;
+		}
+
+		// Hovering Food label (always) or empty Food slot -> clear ration guide tooltip!
+		boolean onFoodLabel = relX >= 148 && relX <= 172 && relY >= 24 && relY <= 36;
+		boolean onEmptyFoodSlot = relX >= 152 && relX <= 170 && relY >= 36 && relY <= 54
+			&& this.menu.getFoodStack().isEmpty();
+		if (onFoodLabel || onEmptyFoodSlot) {
+			List<Component> lines = List.of(
+				Component.translatable("laowu.guide.food.title").withStyle(ChatFormatting.GOLD),
+				Component.translatable("laowu.guide.food.line1").withStyle(ChatFormatting.GRAY),
+				Component.translatable("laowu.guide.food.line2").withStyle(ChatFormatting.YELLOW)
+			);
+			graphics.setComponentTooltipForNextFrame(this.font, lines, mx, my);
 		}
 	}
 

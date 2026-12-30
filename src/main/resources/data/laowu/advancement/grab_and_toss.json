@@ -1,0 +1,22 @@
+{
+  "parent": "laowu:root",
+  "display": {
+    "icon": {
+      "id": "minecraft:lead"
+    },
+    "title": {
+      "translate": "advancement.laowu.grab_and_toss.title"
+    },
+    "description": {
+      "translate": "advancement.laowu.grab_and_toss.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

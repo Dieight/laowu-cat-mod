@@ -8,6 +8,7 @@ import com.laowu.board.DispatchBoardMenu;
 import com.laowu.cat.LaowuActionState;
 import com.laowu.cat.LaowuCarryHandler;
 import com.laowu.cat.LaowuCatAccess;
+import com.laowu.cat.LaowuCatNames;
 import com.laowu.cat.LaowuTemperament;
 import com.laowu.client.gui.CatNestScreen;
 import com.laowu.client.gui.DispatchBoardScreen;
@@ -339,6 +340,9 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			runNonHardcodedFoodBreadReloadRegression(singleplayer, origin.offset(3, 0, 5));
 			runFrostDatapackAndOptionalModRegression(singleplayer, context);
 
+			// ==================== v1.2.0 PLAYTEST FEEDBACK REGRESSIONS (P1 Coat/Rename, P2 Night Board Pathing, P3 Balance) ====================
+			runPlaytestFeedbackRegressions(singleplayer, context, origin.offset(-28, 0, 36));
+
 			// ==================== v1.2.0 AUDIT BLOCKER REGRESSIONS (B3, B4 + B2 Real Save/Reopen Setup) ====================
 			runV120AuditBlockersB3B4AndPrepareB2Save(
 				singleplayer, context, origin.offset(-48, 0, 36),
@@ -655,9 +659,9 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 				throw new AssertionError("Expected Dispatch Board summary to reflect remote expedition departure");
 			}
 
-			// Verify all 9 vanilla tutorial advancements loaded cleanly on server
-			for (String adv : List.of("root", "first_nest", "big_nest", "first_diary", "dispatch_board",
-				"nest_rest", "elder_whisper", "cat_duel", "dog_food_rage")) {
+			// Verify all 11 vanilla tutorial advancements loaded cleanly on server
+			for (String adv : List.of("root", "first_nest", "keepsake_resonance", "grab_and_toss", "big_nest",
+				"first_diary", "dispatch_board", "nest_rest", "elder_whisper", "cat_duel", "dog_food_rage")) {
 				if (server.getAdvancements().get(Identifier.fromNamespaceAndPath("laowu", adv)) == null) {
 					throw new AssertionError("Tutorial advancement missing from ServerAdvancementManager: laowu:" + adv);
 				}
@@ -1760,6 +1764,219 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 		});
 		singleplayer.getServer().runCommand("difficulty normal");
 		context.waitTicks(4);
+	}
+
+	/**
+	 * Playtest feedback regressions:
+	 * - P1: Coat-based default naming for unnamed cats + live Name Tag rename sync to Cat Nest & Dispatch Board
+	 * - P2: DispatchBoard is non-pathfindable & CatNest is land-pathfindable; nighttime cat cleanly paths AROUND
+	 *       a floor-level Dispatch Board obstacle into its bound Cat Nest without getting stuck
+	 * - P3: Balanced expedition reward volume (nerfed rolls & stack sizes while preserving diary + food differentiation)
+	 */
+	private static void runPlaytestFeedbackRegressions(
+		TestSingleplayerContext singleplayer, ClientGameTestContext context, BlockPos base
+	) {
+		BlockPos redNestPos = base.offset(-2, 0, 4);
+		BlockPos calicoNestPos = base.offset(2, 0, 4);
+		BlockPos boardObstaclePos = base.offset(-2, 0, 2); // placed straight between cat (-2,0,0) and nest (-2,0,4)!
+		final Cat[] pCats = new Cat[2];
+
+		singleplayer.getServer().runCommand("time set 14000"); // Nighttime!
+		singleplayer.getServer().runCommand("difficulty peaceful");
+		context.waitTicks(3); // let level.updateSkyBrightness() reflect nighttime isDarkOutside()=true
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			player.teleportTo(base.getX() + 0.5, base.getY(), base.getZ() - 1.5);
+			player.setYRot(0.0F);
+			player.setXRot(15.0F);
+			for (int dx = -6; dx <= 6; dx++) {
+				for (int dz = -2; dz <= 7; dz++) {
+					level.setBlock(base.offset(dx, -1, dz), Blocks.SMOOTH_QUARTZ.defaultBlockState(), 3);
+					for (int dy = 0; dy <= 4; dy++) {
+						level.setBlock(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+					}
+				}
+			}
+
+			// Place two Cat Nests and a floor-level Dispatch Board directly blocking the straight line to redNestPos
+			level.setBlock(redNestPos, LaowuBlocksAndItems.CAT_NEST.defaultBlockState()
+				.setValue(CatNestBlock.FACING, Direction.NORTH), 3);
+			level.setBlock(calicoNestPos, LaowuBlocksAndItems.CAT_NEST.defaultBlockState()
+				.setValue(CatNestBlock.FACING, Direction.NORTH), 3);
+			level.setBlock(boardObstaclePos, LaowuBlocksAndItems.DISPATCH_BOARD.defaultBlockState()
+				.setValue(DispatchBoardBlock.FACING, Direction.NORTH), 3);
+
+			// P2-A: Hard collision & pathfinding property assertions:
+			// DispatchBoard behaves like a vanilla wall sign (zero physical collision snagging, full click outline!),
+			// while CatNest is land-pathfindable & non-solid so A* targets the cushion directly!
+			BlockState boardSt = level.getBlockState(boardObstaclePos);
+			if (!boardSt.getCollisionShape(level, boardObstaclePos).isEmpty()
+				|| boardSt.getShape(level, boardObstaclePos).isEmpty()) {
+				throw new AssertionError("P2: DispatchBoardBlock must have empty collision shape and non-empty click outline!");
+			}
+			if (!level.getBlockState(redNestPos).isPathfindable(net.minecraft.world.level.pathfinder.PathComputationType.LAND)) {
+				throw new AssertionError("P2: CatNestBlock must be land-pathfindable!");
+			}
+			// Also place a solid 2-high oak pillar right beside the board to verify real A* obstacle avoidance!
+			level.setBlock(boardObstaclePos.east(), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+			level.setBlock(boardObstaclePos.east().above(), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+
+			CatNestBlockEntity redNest = (CatNestBlockEntity) level.getBlockEntity(redNestPos);
+			CatNestBlockEntity calicoNest = (CatNestBlockEntity) level.getBlockEntity(calicoNestPos);
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(boardObstaclePos);
+			board.bindNest(redNestPos);
+			board.bindNest(calicoNestPos);
+
+			// P1-A: Two UNNAMED tamed cats with distinct coats -> distinct coat default names!
+			Cat redCat = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			Cat calicoCat = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			redCat.tame(player);
+			calicoCat.tame(player);
+			redCat.setPos(base.getX() - 2 + 0.5, base.getY(), base.getZ() + 0.5); // behind Dispatch Board obstacle!
+			calicoCat.setPos(calicoNestPos.getX() + 0.5, calicoNestPos.getY() + 0.25, calicoNestPos.getZ() + 0.5);
+			level.addFreshEntity(redCat);
+			level.addFreshEntity(calicoCat);
+			server.getCommands().performPrefixedCommand(
+				server.createCommandSourceStack().withSuppressedOutput(),
+				"data modify entity " + redCat.getStringUUID() + " variant set value \"minecraft:red\""
+			);
+			server.getCommands().performPrefixedCommand(
+				server.createCommandSourceStack().withSuppressedOutput(),
+				"data modify entity " + calicoCat.getStringUUID() + " variant set value \"minecraft:calico\""
+			);
+			redNest.bindCat(redCat);
+			calicoNest.bindCat(calicoCat);
+			board.refreshAndSync(level);
+			pCats[0] = redCat;
+			pCats[1] = calicoCat;
+
+			String redStored = redNest.createSyncData().catName();
+			String calicoStored = calicoNest.createSyncData().catName();
+			if (!"laowu.coat_name.red".equals(redStored) || !"laowu.coat_name.calico".equals(calicoStored)) {
+				throw new AssertionError("P1: Expected coat-based default names! red=" + redStored + ", calico=" + calicoStored);
+			}
+			String redResolved = LaowuCatNames.resolveDisplayString(redStored);
+			String calicoResolved = LaowuCatNames.resolveDisplayString(calicoStored);
+			if (redResolved.equals(calicoResolved) || redResolved.startsWith("laowu.")) {
+				throw new AssertionError("P1: Resolved coat names must be distinct localized strings! red="
+					+ redResolved + ", calico=" + calicoResolved);
+			}
+			if (board.getCachedSummaries().size() != 2
+				|| !"laowu.coat_name.red".equals(board.getCachedSummaries().get(0).catName())
+				|| !"laowu.coat_name.calico".equals(board.getCachedSummaries().get(1).catName())) {
+				throw new AssertionError("P1: Dispatch Board did not read distinct coat default names! entries="
+					+ board.getCachedSummaries());
+			}
+
+			// P1-B: Rename bound redCat via Name Tag equivalent -> wait for live sync without rebinding!
+			redCat.setCustomName(Component.literal("麻薯大王"));
+		});
+
+		// Wait 110 ticks (~5.5s): gives DispatchBoard plenty of time to auto-sync the rename (1s)
+		// AND gives redCat at nighttime plenty of time to pathfind AROUND the DispatchBoard into redNestPos!
+		context.waitTicks(110);
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			CatNestBlockEntity redNest = (CatNestBlockEntity) level.getBlockEntity(redNestPos);
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(boardObstaclePos);
+
+			// P1-B assertions: BOTH Cat Nest & Dispatch Board automatically synced to "麻薯大王"!
+			if (!"麻薯大王".equals(redNest.createSyncData().catName())) {
+				throw new AssertionError("P1: CatNest did not live-sync Name Tag rename! got="
+					+ redNest.createSyncData().catName());
+			}
+			if (board.getCachedSummaries().isEmpty() || !"麻薯大王".equals(board.getCachedSummaries().getFirst().catName())) {
+				throw new AssertionError("P1: DispatchBoard did not live-sync Name Tag rename! entries="
+					+ board.getCachedSummaries());
+			}
+
+			// P2-B assertion: nighttime cat cleanly passed floor-level DispatchBoard into its bound Cat Nest!
+			double horizDist = Math.hypot(
+				pCats[0].getX() - (redNestPos.getX() + 0.5),
+				pCats[0].getZ() - (redNestPos.getZ() + 0.5)
+			);
+			if (!((LaowuCatAccess) pCats[0]).laowu$isRestingInNest() || horizDist > 0.75) {
+				Cat c = pCats[0];
+				var dbgPath = c.getNavigation().createPath(redNestPos, 0);
+				StringBuilder nodes = new StringBuilder();
+				if (dbgPath != null) {
+					for (int ni = 0; ni < dbgPath.getNodeCount(); ni++) {
+						nodes.append(dbgPath.getNode(ni).asBlockPos()).append("->");
+					}
+				}
+				throw new AssertionError("P2: Nighttime cat failed to path past DispatchBoard into bound nest! resting="
+					+ ((LaowuCatAccess) c).laowu$isRestingInNest() + ", horizDist=" + horizDist
+					+ ", catPos=" + c.position() + ", nestPos=" + redNestPos
+					+ ", isDark=" + level.isDarkOutside() + ", skyDarken=" + level.getSkyDarken()
+					+ ", tickCount=" + c.tickCount + ", sit=" + c.isOrderedToSit() + "/" + c.isInSittingPose()
+					+ ", tame=" + c.isTame() + ", act=" + ((LaowuCatAccess) c).laowu$getActionState()
+					+ ", bound=" + ((LaowuCatAccess) c).laowu$getBoundNestPos()
+					+ ", navProg=" + c.getNavigation().isInProgress() + ", navDone=" + c.getNavigation().isDone()
+					+ ", moveWanted=" + c.getMoveControl().hasWanted()
+					+ ", pathNodes=" + nodes);
+			}
+
+			// P2-C setup: Now place a REAL 2-high solid oak pillar at boardObstaclePos with the DispatchBoard
+			// mounted on its north face, move redCat back behind it, and verify real A* obstacle avoidance around the pillar!
+			level.setBlock(boardObstaclePos, Blocks.OAK_PLANKS.defaultBlockState(), 3);
+			level.setBlock(boardObstaclePos.above(), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+			level.setBlock(boardObstaclePos.north(), LaowuBlocksAndItems.DISPATCH_BOARD.defaultBlockState()
+				.setValue(DispatchBoardBlock.FACING, Direction.NORTH), 3);
+			((LaowuCatAccess) pCats[0]).laowu$setRestingInNest(false);
+			pCats[0].setPos(base.getX() - 2 + 0.5, base.getY(), base.getZ() + 0.2);
+			pCats[0].getNavigation().stop();
+		});
+
+		context.waitTicks(110);
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			double horizDistWall = Math.hypot(
+				pCats[0].getX() - (redNestPos.getX() + 0.5),
+				pCats[0].getZ() - (redNestPos.getZ() + 0.5)
+			);
+			if (!((LaowuCatAccess) pCats[0]).laowu$isRestingInNest() || horizDistWall > 0.75) {
+				throw new AssertionError("P2-C: Nighttime cat failed to route around solid pillar + wall-mounted DispatchBoard! resting="
+					+ ((LaowuCatAccess) pCats[0]).laowu$isRestingInNest() + ", horizDist=" + horizDistWall
+					+ ", catPos=" + pCats[0].position() + ", nestPos=" + redNestPos);
+			}
+
+			// P3 assertion: nerfed expedition rewards stay modest & survival-balanced across 20 deterministic samples
+			int totalItems = 0;
+			FoodEffect basicCod = FoodBonusRegistry.resolve(new ItemStack(Items.COOKED_COD));
+			for (int i = 0; i < 20; i++) {
+				var out = ExpeditionLootGenerator.generate(
+					ExpeditionTerrain.CAVERN, basicCod, 50, ItemStack.EMPTY, RandomSource.create(9000L + i)
+				);
+				if (out.loot().isEmpty()) {
+					throw new AssertionError("P3: Balanced expedition must still return at least 1 loot stack!");
+				}
+				for (ItemStack s : out.loot()) {
+					totalItems += s.getCount();
+				}
+			}
+			double avgItems = totalItems / 20.0;
+			if (avgItems < 2.0 || avgItems > 14.0) {
+				throw new AssertionError("P3: Expected nerfed average Cavern loot count in [2..14], got avg=" + avgItems);
+			}
+
+			// Clean up P1-P3 stage
+			for (Cat c : pCats) {
+				if (c != null && c.isAlive()) c.discard();
+			}
+			level.setBlock(redNestPos, Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(calicoNestPos, Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(boardObstaclePos, Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(boardObstaclePos.above(), Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(boardObstaclePos.north(), Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(boardObstaclePos.east(), Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(boardObstaclePos.east().above(), Blocks.AIR.defaultBlockState(), 3);
+		});
+		singleplayer.getServer().runCommand("time set 6000");
+		context.waitTicks(2);
 	}
 
 	/**

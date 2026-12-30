@@ -1,5 +1,6 @@
 package com.laowu.cat;
 
+import com.laowu.LaowuAdvancements;
 import com.laowu.LaowuBlocksAndItems;
 import com.laowu.LaowuSounds;
 import com.laowu.nest.CatNestBlockEntity;
@@ -123,8 +124,9 @@ public final class LaowuCarryHandler {
 		cat.setDeltaMovement(Vec3.ZERO);
 		cat.needsSync = true;
 		access.laowu$startAction(LaowuActionState.CARRIED, LaowuActionState.CARRIED.defaultDurationTicks());
+		LaowuAdvancements.grant(player, "grab_and_toss");
 
-		Component catName = cat.hasCustomName() ? cat.getCustomName() : Component.translatable("laowu.default_cat_name");
+		Component catName = LaowuCatNames.displayComponent(cat);
 		ServerLevel serverLevel = (ServerLevel) player.level();
 		int laowu = access.laowu$getLaowuValue();
 		float hpRatio = cat.getHealth() / Math.max(1.0F, cat.getMaxHealth());
@@ -170,7 +172,7 @@ public final class LaowuCarryHandler {
 			return false;
 		}
 		LaowuCatAccess access = (LaowuCatAccess) carried;
-		Component catName = carried.hasCustomName() ? carried.getCustomName() : Component.translatable("laowu.default_cat_name");
+		Component catName = LaowuCatNames.displayComponent(carried);
 		ServerLevel serverLevel = (ServerLevel) player.level();
 
 		if (nest.bindCat(carried)) {
@@ -221,7 +223,7 @@ public final class LaowuCarryHandler {
 		carried.needsSync = true;
 		access.laowu$startAction(LaowuActionState.IDLE, 1);
 
-		Component catName = carried.hasCustomName() ? carried.getCustomName() : Component.translatable("laowu.default_cat_name");
+		Component catName = LaowuCatNames.displayComponent(carried);
 		player.sendOverlayMessage(Component.translatable("laowu.carry.put_down", catName).withStyle(ChatFormatting.GRAY));
 		return true;
 	}
@@ -268,7 +270,7 @@ public final class LaowuCarryHandler {
 		serverLevel.sendParticles(ParticleTypes.CLOUD,
 			launchOrigin.x, launchOrigin.y, launchOrigin.z, 5, 0.15, 0.10, 0.15, 0.04);
 
-		Component catName = carried.hasCustomName() ? carried.getCustomName() : Component.translatable("laowu.default_cat_name");
+		Component catName = LaowuCatNames.displayComponent(carried);
 		player.sendOverlayMessage(Component.translatable("laowu.carry.thrown", catName).withStyle(ChatFormatting.GOLD));
 		return true;
 	}

@@ -35,6 +35,9 @@ class LaowuTemperamentTest {
 		assertTrue(LaowuTemperament.hissCooldownTicks(high) < LaowuTemperament.hissCooldownTicks(low));
 		assertTrue(LaowuTemperament.meleeDamageBonus(high) > LaowuTemperament.meleeDamageBonus(mid));
 		assertTrue(LaowuTemperament.meleeDamageBonus(mid) > LaowuTemperament.meleeDamageBonus(low));
+		// Balanced claw damage ceiling: base 1.5 + max bonus 2.0 <= 3.5 HP
+		assertEquals(0.0F, LaowuTemperament.meleeDamageBonus(0), 0.001F);
+		assertEquals(2.0F, LaowuTemperament.meleeDamageBonus(100), 0.001F);
 
 		assertEquals(1, LaowuTemperament.swipeComboCount(low));
 		assertEquals(2, LaowuTemperament.swipeComboCount(mid));

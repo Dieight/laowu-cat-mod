@@ -5,6 +5,7 @@ import com.laowu.LaowuSounds;
 import com.laowu.cat.LaowuActionState;
 import com.laowu.cat.LaowuCarryHandler;
 import com.laowu.cat.LaowuCatAccess;
+import com.laowu.cat.LaowuCatNames;
 import com.laowu.cat.LaowuTemperament;
 import com.laowu.cat.ai.LaowuCombatGoal;
 import com.laowu.cat.ai.LaowuConfusedGoal;
@@ -166,7 +167,9 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		this.goalSelector.addGoal(3, new LaowuConfusedGoal(self));
 		this.goalSelector.addGoal(3, new LaowuDuelGoal(self));
 		this.goalSelector.addGoal(4, new LaowuCombatGoal(self));
-		this.goalSelector.addGoal(5, new LaowuRestInNestGoal(self));
+		// Priority 4 (added after vanilla CatTemptGoal at 4, ahead of CatLieOnBedGoal at 5 and FollowOwnerGoal at 6):
+		// Fish tempting still calls cats out, while nighttime bound-nest resting won't tug-of-war with bed/follow AI!
+		this.goalSelector.addGoal(4, new LaowuRestInNestGoal(self));
 		this.goalSelector.addGoal(6, new LaowuHissGoal(self));
 
 		this.targetSelector.addGoal(1, new OwnerHurtByTargetGoal(self) {
@@ -335,7 +338,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 					serverLevel.sendParticles(ParticleTypes.HEART,
 						this.getX(), this.getEyeY() + 0.3, this.getZ(), 5, 0.25, 0.15, 0.25, 0.02);
 					if (this.getOwner() instanceof ServerPlayer ownerSp) {
-						Component nm = this.hasCustomName() ? this.getCustomName() : Component.translatable("laowu.default_cat_name");
+						Component nm = LaowuCatNames.displayComponent(self);
 						ownerSp.sendOverlayMessage(Component.translatable("laowu.tame.softened", nm).withStyle(ChatFormatting.GREEN));
 					}
 				}
@@ -685,8 +688,8 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 		if (this.laowu$throwerUuid != null && serverLevel.getPlayerByUUID(this.laowu$throwerUuid) instanceof ServerPlayer sp) {
 			LaowuAdvancements.grant(sp, "cat_duel");
-			Component selfNm = this.hasCustomName() ? this.getCustomName() : Component.translatable("laowu.default_cat_name");
-			Component oppNm = rival.hasCustomName() ? rival.getCustomName() : Component.translatable("laowu.default_cat_name");
+			Component selfNm = LaowuCatNames.displayComponent(self);
+			Component oppNm = LaowuCatNames.displayComponent(rival);
 			sp.sendOverlayMessage(Component.translatable("laowu.carry.forced_duel", selfNm, oppNm).withStyle(ChatFormatting.GOLD));
 		}
 	}
@@ -705,7 +708,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		super.setTarget(target);
 		this.laowu$performHiss(target, false);
 		if (this.laowu$throwerUuid != null && serverLevel.getPlayerByUUID(this.laowu$throwerUuid) instanceof ServerPlayer sp) {
-			Component selfNm = this.hasCustomName() ? this.getCustomName() : Component.translatable("laowu.default_cat_name");
+			Component selfNm = LaowuCatNames.displayComponent(self);
 			sp.sendOverlayMessage(Component.translatable("laowu.carry.forced_duel", selfNm, target.getDisplayName()).withStyle(ChatFormatting.GOLD));
 		}
 	}
@@ -713,7 +716,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	@Unique
 	private void laowu$notifyUnavailableThrowTarget(ServerLevel serverLevel, Cat self) {
 		if (this.laowu$throwerUuid != null && serverLevel.getPlayerByUUID(this.laowu$throwerUuid) instanceof ServerPlayer sp) {
-			Component selfNm = this.hasCustomName() ? this.getCustomName() : Component.translatable("laowu.default_cat_name");
+			Component selfNm = LaowuCatNames.displayComponent(self);
 			sp.sendOverlayMessage(Component.translatable("laowu.carry.target_unavailable", selfNm).withStyle(ChatFormatting.YELLOW));
 		}
 	}

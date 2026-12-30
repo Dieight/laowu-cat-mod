@@ -154,9 +154,9 @@ public final class LaowuCombatGoal extends Goal {
 
 		if (access.laowu$getActionState() == LaowuActionState.POUNCE && !pounceHitApplied && distSqr <= 4.8) {
 			pounceHitApplied = true;
-			applyCatStrike(target, laowu, 1.35F, true);
+			applyCatStrike(target, laowu, 1.25F, true);
 			comboRemaining = Math.max(0, LaowuTemperament.swipeComboCount(laowu) - 1);
-			attackCooldown = 6;
+			attackCooldown = 8;
 			return;
 		}
 
@@ -197,7 +197,7 @@ public final class LaowuCombatGoal extends Goal {
 			}
 
 			if (comboRemaining > 0) {
-				attackCooldown = 5;
+				attackCooldown = 7;
 			} else {
 				attackCooldown = LaowuTemperament.attackCooldownTicks(laowu);
 				if (cat.onGround() && cat.getRandom().nextFloat() < 0.45F) {
@@ -218,7 +218,7 @@ public final class LaowuCombatGoal extends Goal {
 		if (!(cat.level() instanceof ServerLevel serverLevel)) {
 			return;
 		}
-		float baseDamage = 3.0F + LaowuTemperament.meleeDamageBonus(laowu);
+		float baseDamage = 1.5F + LaowuTemperament.meleeDamageBonus(laowu);
 		float totalDamage = baseDamage * damageMultiplier;
 		if (target instanceof Cat targetCat) {
 			totalDamage = LaowuCombatEvaluator.clampNonLethalDuelDamage(

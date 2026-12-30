@@ -3,9 +3,11 @@ package com.laowu.item;
 import com.laowu.LaowuAdvancements;
 import com.laowu.LaowuSounds;
 import com.laowu.cat.LaowuCatAccess;
+import com.laowu.cat.LaowuCatNames;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.Consumer;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
@@ -17,6 +19,8 @@ import net.minecraft.world.entity.animal.feline.Cat;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.item.component.TooltipDisplay;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 
@@ -32,6 +36,14 @@ public final class ElderWhisperItem extends Item {
 
 	public ElderWhisperItem(Properties properties) {
 		super(properties);
+	}
+
+	@Override
+	public void appendHoverText(
+		ItemStack stack, TooltipContext ctx, TooltipDisplay display, Consumer<Component> tooltip, TooltipFlag flag
+	) {
+		tooltip.accept(Component.translatable("laowu.tooltip.elder_whisper.1").withStyle(ChatFormatting.AQUA));
+		tooltip.accept(Component.translatable("laowu.tooltip.elder_whisper.2").withStyle(ChatFormatting.YELLOW));
 	}
 
 	@Override
@@ -85,7 +97,7 @@ public final class ElderWhisperItem extends Item {
 			lone.setOrderedToSit(false);
 			lone.setInSittingPose(false);
 			((LaowuCatAccess) lone).laowu$triggerConfused(player, 64);
-			Component name = lone.hasCustomName() ? lone.getCustomName() : Component.translatable("laowu.default_cat_name");
+			Component name = LaowuCatNames.displayComponent(lone);
 			player.sendOverlayMessage(Component.translatable("laowu.whisper.single", name).withStyle(ChatFormatting.AQUA));
 		} else if (adults.size() >= 2) {
 			int pairs = 0;
@@ -106,7 +118,7 @@ public final class ElderWhisperItem extends Item {
 			player.sendOverlayMessage(Component.translatable("laowu.whisper.duel", pairs).withStyle(ChatFormatting.GOLD));
 		} else {
 			Cat firstKit = kittens.getFirst();
-			Component name = firstKit.hasCustomName() ? firstKit.getCustomName() : Component.translatable("laowu.default_cat_name");
+			Component name = LaowuCatNames.displayComponent(firstKit);
 			player.sendOverlayMessage(Component.translatable("laowu.whisper.single", name).withStyle(ChatFormatting.AQUA));
 		}
 

@@ -3,6 +3,7 @@ package com.laowu.client.render;
 import com.laowu.board.BoardNestEntry;
 import com.laowu.board.DispatchBoardBlock;
 import com.laowu.board.DispatchBoardBlockEntity;
+import com.laowu.cat.LaowuCatNames;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import java.util.List;
@@ -108,7 +109,7 @@ public final class DispatchBoardRenderer implements BlockEntityRenderer<Dispatch
 
 				String name = entry.catName().isEmpty()
 					? Component.translatable("laowu.board.unnamed_nest").getString()
-					: entry.catName();
+					: LaowuCatNames.resolveDisplayString(entry.catName());
 				String statusTxt = buildCompactStatus(entry);
 				int sw = this.font.width(statusTxt);
 				float nameMaxW = Math.max(30.0F, 104.0F - sw - 4.0F);

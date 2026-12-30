@@ -41,22 +41,21 @@ public final class ExpeditionLootGenerator {
 		List<ItemStack> rawDrops = new ArrayList<>();
 		List<String> events = new ArrayList<>();
 
-		// 1) Core terrain rolls (base 2..3 + food bonusRolls + favored terrain bonus)
-		int baseRolls = 2 + random.nextInt(2) + food.effectiveBonusRolls(terrain);
+		// 1) Core terrain rolls (balanced base 1..2 + food bonusRolls + favored terrain bonus)
+		int baseRolls = 1 + random.nextInt(2) + food.effectiveBonusRolls(terrain);
 		for (int i = 0; i < baseRolls; i++) {
 			pickWeighted(terrainCfg.common(), random).ifPresent(rawDrops::add);
 		}
 
-		// 2) Roadside curiosity roll (always 1, extra chance with higher food rare bonus)
-		pickWeighted(data.roadsideCurios(), random).ifPresent(rawDrops::add);
-		if (random.nextFloat() < 0.35F + food.effectiveRareBonus(terrain) * 0.5F) {
+		// 2) Roadside curiosity roll (balanced single chance scaled gently by food rare bonus)
+		if (random.nextFloat() < Math.min(0.90F, 0.65F + food.effectiveRareBonus(terrain) * 0.40F)) {
 			pickWeighted(data.roadsideCurios(), random).ifPresent(rawDrops::add);
 		}
 
-		// 3) Rare terrain find roll
-		float rareChance = 0.22F + food.effectiveRareBonus(terrain) + LaowuTemperament.expeditionRareBonus(laowuValue);
+		// 3) Rare terrain find roll (toned down for healthy survival progression)
+		float rareChance = 0.10F + food.effectiveRareBonus(terrain) * 0.75F + LaowuTemperament.expeditionRareBonus(laowuValue);
 		boolean gotRare = false;
-		if (random.nextFloat() < Math.min(0.92F, rareChance)) {
+		if (random.nextFloat() < Math.min(0.55F, rareChance)) {
 			Optional<ItemStack> rare = pickWeighted(terrainCfg.rare(), random);
 			if (rare.isPresent()) {
 				rawDrops.add(rare.get());
@@ -67,7 +66,7 @@ public final class ExpeditionLootGenerator {
 		// 4) Optional Farmer's Delight wild-crop souvenir when Farmer's Delight is installed
 		if (ConvertTableCompat.isFarmersDelightLoaded()
 			&& !terrainCfg.farmersDelightBonus().isEmpty()
-			&& random.nextFloat() < 0.38F) {
+			&& random.nextFloat() < 0.24F) {
 			pickWeighted(terrainCfg.farmersDelightBonus(), random).ifPresent(rawDrops::add);
 		}
 

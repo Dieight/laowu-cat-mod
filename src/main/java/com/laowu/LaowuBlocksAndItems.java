@@ -10,17 +10,23 @@ import com.laowu.nest.CatNestBlockEntity;
 import com.laowu.nest.CatNestMenu;
 import com.laowu.nest.CatNestSyncData;
 import com.laowu.nest.ExpeditionDiaryItem;
+import java.util.function.Consumer;
 import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
 import net.fabricmc.fabric.api.menu.v1.ExtendedMenuType;
 import net.fabricmc.fabric.api.object.builder.v1.block.entity.FabricBlockEntityTypeBuilder;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.item.component.TooltipDisplay;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.sounds.BlockSoundSets;
@@ -46,13 +52,23 @@ public final class LaowuBlocksAndItems {
 			.setId(CAT_NEST_BLOCK_KEY)
 			.strength(1.8F, 3.0F)
 			.sound(BlockSoundSets.WOOD)
+			.forceSolidOff()
 			.noOcclusion())
 	);
 
 	public static final Item CAT_NEST_ITEM = Registry.register(
 		BuiltInRegistries.ITEM,
 		CAT_NEST_ITEM_KEY,
-		new BlockItem(CAT_NEST, new Item.Properties().setId(CAT_NEST_ITEM_KEY).useBlockDescriptionPrefix())
+		new BlockItem(CAT_NEST, new Item.Properties().setId(CAT_NEST_ITEM_KEY).useBlockDescriptionPrefix()) {
+			@Override
+			public void appendHoverText(
+				ItemStack stack, TooltipContext ctx, TooltipDisplay display, Consumer<Component> tooltip, TooltipFlag flag
+			) {
+				tooltip.accept(Component.translatable("laowu.tooltip.cat_nest.1").withStyle(ChatFormatting.GRAY));
+				tooltip.accept(Component.translatable("laowu.tooltip.cat_nest.2").withStyle(ChatFormatting.AQUA));
+				tooltip.accept(Component.translatable("laowu.tooltip.cat_nest.3").withStyle(ChatFormatting.YELLOW));
+			}
+		}
 	);
 
 	public static final DispatchBoardBlock DISPATCH_BOARD = Registry.register(
@@ -62,13 +78,22 @@ public final class LaowuBlocksAndItems {
 			.setId(DISPATCH_BOARD_BLOCK_KEY)
 			.strength(1.6F, 3.0F)
 			.sound(BlockSoundSets.WOOD)
+			.noCollision()
 			.noOcclusion())
 	);
 
 	public static final Item DISPATCH_BOARD_ITEM = Registry.register(
 		BuiltInRegistries.ITEM,
 		DISPATCH_BOARD_ITEM_KEY,
-		new BlockItem(DISPATCH_BOARD, new Item.Properties().setId(DISPATCH_BOARD_ITEM_KEY).useBlockDescriptionPrefix())
+		new BlockItem(DISPATCH_BOARD, new Item.Properties().setId(DISPATCH_BOARD_ITEM_KEY).useBlockDescriptionPrefix()) {
+			@Override
+			public void appendHoverText(
+				ItemStack stack, TooltipContext ctx, TooltipDisplay display, Consumer<Component> tooltip, TooltipFlag flag
+			) {
+				tooltip.accept(Component.translatable("laowu.tooltip.dispatch_board.1").withStyle(ChatFormatting.GRAY));
+				tooltip.accept(Component.translatable("laowu.tooltip.dispatch_board.2").withStyle(ChatFormatting.YELLOW));
+			}
+		}
 	);
 
 	public static final Item EXPEDITION_DIARY = Registry.register(

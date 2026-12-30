@@ -72,7 +72,8 @@ public final class LaowuDuelGoal extends Goal {
 			return resolveOpponent() != null;
 		}
 		if (access.laowu$getDuelCooldown() > 0 || cat.getTarget() != null
-			|| access.laowu$isRestingInNest() || access.laowu$getRestDesireTicks() > 0) {
+			|| access.laowu$isRestingInNest() || access.laowu$getRestDesireTicks() > 0
+			|| (cat.isTame() && access.laowu$getBoundNestPos() != null && cat.level().isDarkOutside())) {
 			return false;
 		}
 		if (--scanCooldown > 0) {
@@ -343,6 +344,7 @@ public final class LaowuDuelGoal extends Goal {
 				&& !otherAcc.laowu$isDeparting()
 				&& !otherAcc.laowu$isInDuel()
 				&& !otherAcc.laowu$isBusyInLockedFight()
+				&& !otherAcc.laowu$isRestingInNest()
 				&& other.getTarget() == null
 				&& otherAcc.laowu$getDuelCooldown() <= 0;
 		});
@@ -417,8 +419,8 @@ public final class LaowuDuelGoal extends Goal {
 		if (!(cat.level() instanceof ServerLevel serverLevel) || !access.laowu$isInDuel()) {
 			return;
 		}
-		// Tuned multi-round duel slap damage (1.05..2.40) so duels play out over 3-6 exciting exchanges!
-		float raw = 1.05F + (laowu / 100.0F) * 1.35F;
+		// Tuned multi-round duel slap damage (0.85..1.85) so duels play out over 4-7 lively exchanges!
+		float raw = 0.85F + (laowu / 100.0F) * 1.00F;
 		float safeDamage = LaowuCombatEvaluator.clampNonLethalDuelDamage(
 			opponent.getHealth(), opponent.getMaxHealth(), opponent.isTame(), raw);
 		if (safeDamage > 0.05F) {

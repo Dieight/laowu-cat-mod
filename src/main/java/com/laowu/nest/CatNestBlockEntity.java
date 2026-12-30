@@ -1,9 +1,11 @@
 package com.laowu.nest;
 
+import com.laowu.LaowuAdvancements;
 import com.laowu.LaowuBlocksAndItems;
 import com.laowu.LaowuSounds;
 import com.laowu.board.BoardNestEntry;
 import com.laowu.cat.LaowuCatAccess;
+import com.laowu.cat.LaowuCatNames;
 import com.laowu.cat.LaowuTemperament;
 import com.laowu.expedition.ConvertTableCompat;
 import com.laowu.expedition.ExpeditionDiaryBuilder;
@@ -134,6 +136,19 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 					BlockPos catClaim = ((LaowuCatAccess) loadedCat).laowu$getBoundNestPos();
 					if (catClaim == null || !nest.worldPosition.equals(catClaim)) {
 						nest.clearBindingRecordOnly(nest.boundCatUuid);
+					} else {
+						// Live sync Name Tag renames & hidden Laowu value directly from the bound cat!
+						String liveName = LaowuCatNames.storedName(loadedCat);
+						int liveLaowu = ((LaowuCatAccess) loadedCat).laowu$getLaowuValue();
+						if (!liveName.equals(nest.boundCatName) || liveLaowu != nest.boundCatLaowu) {
+							nest.boundCatName = liveName;
+							nest.boundCatLaowu = liveLaowu;
+							if (loadedCat.getUUID().equals(nest.candidateCatUuid)) {
+								nest.candidateCatName = liveName;
+								nest.candidateCatLaowu = liveLaowu;
+							}
+							nest.setChanged();
+						}
 					}
 				}
 			}
@@ -180,8 +195,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 				if (nest.boundCatUuid == null && nest.boundKittenUuids.isEmpty()
 					&& !nest.expeditionActive && !nest.awaitingDeparture) {
 					nest.boundCatUuid = promoteCandidate.getUUID();
-					nest.boundCatName = promoteCandidate.hasCustomName() ? promoteCandidate.getCustomName().getString()
-						: Component.translatable("laowu.default_cat_name").getString();
+					nest.boundCatName = LaowuCatNames.storedName(promoteCandidate);
 					nest.boundCatLaowu = ((LaowuCatAccess) promoteCandidate).laowu$getLaowuValue();
 				} else {
 					((LaowuCatAccess) promoteCandidate).laowu$setBoundNestPos(null);
@@ -272,7 +286,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		this.totalTicks = duration;
 		this.remainingTicks = duration;
 		this.activeCatLaowuValue = laowuVal;
-		this.activeCatName = cat.hasCustomName() ? cat.getCustomName().getString() : Component.translatable("laowu.default_cat_name").getString();
+		this.activeCatName = LaowuCatNames.storedName(cat);
 		this.activeOwnerUuid = player.getUUID();
 		this.departingCatUuid = cat.getUUID();
 		this.awaitingDeparture = true;
@@ -283,13 +297,17 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			this.activeCatLaowuValue = access.laowu$getLaowuValue();
 			access.laowu$performHiss(player, false);
 		}
+		if (ConvertTableCompat.isResonantKeepsake(this.items.get(SLOT_KEEPSAKE), terrain)) {
+			LaowuAdvancements.grant(player, "keepsake_resonance");
+		}
 		access.laowu$beginExpeditionDeparture(this.worldPosition);
 
 		syncBlockState(serverLevel, this.worldPosition, this.getBlockState());
 		setChanged();
 		LaowuNetworking.syncNestToPlayer(player, createSyncData());
 		player.sendOverlayMessage(Component.translatable("laowu.nest.msg.departed",
-			this.activeCatName, Component.translatable(terrain.titleTranslationKey())).withStyle(ChatFormatting.GREEN));
+			LaowuCatNames.renderComponent(this.activeCatName),
+			Component.translatable(terrain.titleTranslationKey())).withStyle(ChatFormatting.GREEN));
 		return true;
 	}
 
@@ -471,9 +489,10 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			6, 0.35, 0.25, 0.35, 0.02);
 
 		if (this.activeOwnerUuid != null && serverLevel.getPlayerByUUID(this.activeOwnerUuid) instanceof ServerPlayer owner) {
+			Component nameComp = LaowuCatNames.renderComponent(this.activeCatName);
 			Component msg = cancelledEarly
-				? Component.translatable("laowu.nest.msg.recalled", this.activeCatName).withStyle(ChatFormatting.YELLOW)
-				: Component.translatable("laowu.nest.msg.returned", this.activeCatName, Component.translatable(terrain.titleTranslationKey())).withStyle(ChatFormatting.GOLD);
+				? Component.translatable("laowu.nest.msg.recalled", nameComp).withStyle(ChatFormatting.YELLOW)
+				: Component.translatable("laowu.nest.msg.returned", nameComp, Component.translatable(terrain.titleTranslationKey())).withStyle(ChatFormatting.GOLD);
 			owner.sendSystemMessage(msg);
 		}
 
@@ -741,7 +760,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		this.boundKittenUuids.remove(newUuid);
 		((LaowuCatAccess) cat).laowu$setBoundNestPos(this.worldPosition);
 		this.boundCatUuid = newUuid;
-		this.boundCatName = cat.hasCustomName() ? cat.getCustomName().getString() : Component.translatable("laowu.default_cat_name").getString();
+		this.boundCatName = LaowuCatNames.storedName(cat);
 		this.boundCatLaowu = ((LaowuCatAccess) cat).laowu$getLaowuValue();
 		rememberCandidateCat(cat);
 		setChanged();
@@ -880,7 +899,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			catName = this.activeCatName;
 			laowuVal = this.activeCatLaowuValue;
 		} else if (liveCat != null) {
-			catName = liveCat.hasCustomName() ? liveCat.getCustomName().getString() : Component.translatable("laowu.default_cat_name").getString();
+			catName = LaowuCatNames.storedName(liveCat);
 			laowuVal = ((LaowuCatAccess) liveCat).laowu$getLaowuValue();
 			hp = liveCat.getHealth();
 			maxHp = liveCat.getMaxHealth();
@@ -950,13 +969,23 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			return;
 		}
 		this.candidateCatUuid = cat.getUUID();
-		this.candidateCatName = cat.hasCustomName() ? cat.getCustomName().getString() : Component.translatable("laowu.default_cat_name").getString();
+		this.candidateCatName = LaowuCatNames.storedName(cat);
 		this.candidateCatLaowu = ((LaowuCatAccess) cat).laowu$getLaowuValue();
 	}
 
 	public void refreshCandidateCat(Player player) {
 		if (this.level == null) {
 			return;
+		}
+		if (this.level instanceof ServerLevel serverLevel && this.boundCatUuid != null
+			&& serverLevel.getEntity(this.boundCatUuid) instanceof Cat boundCat && boundCat.isAlive()) {
+			String liveName = LaowuCatNames.storedName(boundCat);
+			int liveLaowu = ((LaowuCatAccess) boundCat).laowu$getLaowuValue();
+			if (!liveName.equals(this.boundCatName) || liveLaowu != this.boundCatLaowu) {
+				this.boundCatName = liveName;
+				this.boundCatLaowu = liveLaowu;
+				setChanged();
+			}
 		}
 		Cat found = findEligibleCat(this.level, player);
 		if (found != null) {
@@ -1067,6 +1096,21 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		boolean active = this.expeditionActive || this.awaitingDeparture;
 		String displayName = active ? this.activeCatName : this.candidateCatName;
 		int laowuVal = active ? this.activeCatLaowuValue : this.candidateCatLaowu;
+		if (!active && this.level instanceof ServerLevel sl) {
+			UUID liveId = this.candidateCatUuid != null ? this.candidateCatUuid : this.boundCatUuid;
+			if (liveId != null && sl.getEntity(liveId) instanceof Cat live && live.isAlive() && !live.isBaby()) {
+				displayName = LaowuCatNames.storedName(live);
+				laowuVal = ((LaowuCatAccess) live).laowu$getLaowuValue();
+				if (liveId.equals(this.boundCatUuid)) {
+					this.boundCatName = displayName;
+					this.boundCatLaowu = laowuVal;
+				}
+				if (liveId.equals(this.candidateCatUuid)) {
+					this.candidateCatName = displayName;
+					this.candidateCatLaowu = laowuVal;
+				}
+			}
+		}
 		boolean hasCat = active || this.candidateCatUuid != null;
 		String tempKey = hasCat ? LaowuTemperament.tier(laowuVal).translationKey() : "";
 		return new CatNestSyncData(

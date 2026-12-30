@@ -15,7 +15,8 @@
     "sounds": [
       "laowu:entity/laowu/cat_growl_1",
       "laowu:entity/laowu/cat_growl_2",
-      "laowu:entity/laowu/cat_growl_3"
+      "laowu:entity/laowu/cat_growl_3",
+      "laowu:entity/laowu/cat_growl_4"
     ]
   },
   "entity.laowu.swipe": {
@@ -52,7 +53,11 @@
       "laowu:item/elder_whisper_3",
       "laowu:item/elder_whisper_4",
       "laowu:item/elder_whisper_5",
-      "laowu:item/elder_whisper_6"
+      "laowu:item/elder_whisper_6",
+      "laowu:item/elder_whisper_7",
+      "laowu:item/elder_whisper_8",
+      "laowu:item/elder_whisper_9",
+      "laowu:item/elder_whisper_10"
     ]
   },
   "entity.laowu.confused": {
@@ -77,7 +82,11 @@
       "laowu:entity/laowu/cat_duel_yowl_2",
       "laowu:entity/laowu/cat_duel_yowl_3",
       "laowu:entity/laowu/cat_duel_yowl_4",
-      "laowu:entity/laowu/cat_duel_yowl_5"
+      "laowu:entity/laowu/cat_duel_yowl_5",
+      "laowu:entity/laowu/cat_duel_yowl_6",
+      "laowu:entity/laowu/cat_duel_yowl_7",
+      "laowu:entity/laowu/cat_duel_yowl_8",
+      "laowu:entity/laowu/cat_duel_yowl_9"
     ]
   },
   "entity.laowu.rest_purr": {

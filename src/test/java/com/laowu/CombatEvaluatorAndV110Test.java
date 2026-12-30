@@ -4,12 +4,15 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.laowu.cat.LaowuActionState;
+import com.laowu.cat.LaowuCatNames;
 import com.laowu.cat.LaowuCombatEvaluator;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -120,12 +123,12 @@ class CombatEvaluatorAndV110Test {
 					}
 				}
 			}
-			assertEquals(39, totalFiles, "Expected all 39 OGG sound files to be referenced and valid");
+			assertEquals(48, totalFiles, "Expected all 48 OGG sound files to be referenced and valid");
 		}
 
-		// Verify all 9 vanilla tutorial advancements & 3 recipes exist and parse cleanly
-		for (String adv : List.of("root", "first_nest", "big_nest", "first_diary", "dispatch_board",
-			"nest_rest", "elder_whisper", "cat_duel", "dog_food_rage")) {
+		// Verify all 11 vanilla tutorial advancements & 3 recipes exist and parse cleanly
+		for (String adv : List.of("root", "first_nest", "keepsake_resonance", "grab_and_toss", "big_nest",
+			"first_diary", "dispatch_board", "nest_rest", "elder_whisper", "cat_duel", "dog_food_rage")) {
 			try (InputStream in = getClass().getResourceAsStream("/data/laowu/advancement/" + adv + ".json")) {
 				assertNotNull(in, "Missing tutorial advancement: " + adv);
 				JsonObject obj = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject();
@@ -139,5 +142,23 @@ class CombatEvaluatorAndV110Test {
 				assertTrue(obj.has("result"), "Malformed recipe: " + rec);
 			}
 		}
+	}
+
+	@Test
+	void coatNamesCoverAll11VanillaVariantsDistinctlyAndFallbackCleanly() {
+		List<String> variants = List.of(
+			"red", "tabby", "calico", "black", "all_black", "white",
+			"siamese", "british_shorthair", "persian", "ragdoll", "jellie"
+		);
+		Set<String> keys = new HashSet<>();
+		for (String v : variants) {
+			String key = LaowuCatNames.coatKeyForVariantPath(v);
+			assertTrue(key.startsWith(LaowuCatNames.COAT_KEY_PREFIX), "Expected coat key for " + v + ", got " + key);
+			keys.add(key);
+		}
+		assertEquals(11, keys.size(), "All 11 vanilla cat variants must map to distinct default coat name keys");
+		assertEquals(LaowuCatNames.DEFAULT_KEY, LaowuCatNames.coatKeyForVariantPath("unknown_mod_coat"));
+		assertEquals(LaowuCatNames.DEFAULT_KEY, LaowuCatNames.coatKeyForVariantPath(""));
+		assertEquals("麻薯大王", LaowuCatNames.resolveDisplayString("麻薯大王"));
 	}
 }

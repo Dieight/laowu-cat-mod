@@ -2,6 +2,7 @@ package com.laowu.client.gui;
 
 import com.laowu.board.BoardNestEntry;
 import com.laowu.board.DispatchBoardMenu;
+import com.laowu.cat.LaowuCatNames;
 import com.laowu.expedition.ExpeditionTerrain;
 import com.laowu.network.LaowuNetworking;
 import java.util.ArrayList;
@@ -163,7 +164,9 @@ public final class DispatchBoardScreen extends AbstractContainerScreen<DispatchB
 			Button btn = this.listButtons.get(i);
 			if (idx < entries.size()) {
 				BoardNestEntry e = entries.get(idx);
-				String nm = e.catName().isEmpty() ? Component.translatable("laowu.board.unnamed_nest").getString() : e.catName();
+				String nm = e.catName().isEmpty()
+					? Component.translatable("laowu.board.unnamed_nest").getString()
+					: LaowuCatNames.resolveDisplayString(e.catName());
 				btn.setVisible(true);
 				btn.active = true;
 				btn.setMessage(Component.literal(trim(nm + " · " + shortStatus(e), 94)));
@@ -269,7 +272,9 @@ public final class DispatchBoardScreen extends AbstractContainerScreen<DispatchB
 			return;
 		}
 
-		String name = sel.catName().isEmpty() ? Component.translatable("laowu.board.unnamed_nest").getString() : sel.catName();
+		String name = sel.catName().isEmpty()
+			? Component.translatable("laowu.board.unnamed_nest").getString()
+			: LaowuCatNames.resolveDisplayString(sel.catName());
 		String vibe = sel.temperamentKey().isEmpty() ? "" : Component.translatable(sel.temperamentKey()).getString();
 		int vw = this.font.width(vibe);
 		graphics.text(this.font, trim(name, Math.max(40, 124 - vw - 4)), 120, 31, 0xFF3A281A, false);

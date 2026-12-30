@@ -1,6 +1,7 @@
 package com.laowu.expedition;
 
 import com.laowu.LaowuBlocksAndItems;
+import com.laowu.cat.LaowuCatNames;
 import com.laowu.cat.LaowuTemperament;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,7 +29,10 @@ public final class ExpeditionDiaryBuilder {
 		ExpeditionLootGenerator.ExpeditionOutcome outcome
 	) {
 		ItemStack stack = new ItemStack(LaowuBlocksAndItems.EXPEDITION_DIARY);
-		String safeName = (catName == null || catName.isBlank()) ? "老吴" : catName;
+		String safeName = LaowuCatNames.resolveDisplayString(catName);
+		if (safeName.isBlank()) {
+			safeName = "老吴";
+		}
 		String title = safeName + "的旅途小记";
 		if (title.length() > WrittenBookContent.TITLE_MAX_LENGTH) {
 			title = title.substring(0, WrittenBookContent.TITLE_MAX_LENGTH);
