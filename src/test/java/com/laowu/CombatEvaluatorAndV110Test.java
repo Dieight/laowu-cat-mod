@@ -265,4 +265,58 @@ class CombatEvaluatorAndV110Test {
 		assertTrue(CatNestMatcher.isBoundInRange(nest, 16.0, -59.5, 3.5));
 		assertFalse(CatNestMatcher.isBoundInRange(nest, 17.0, -59.5, 3.5));
 	}
+
+	@Test
+	void catNestMatcherConnectedComponentInvarianceMatchesCrossChunkChain() {
+		// Exact P5-E 4-nest / 3-cat chain spanning 4 chunks: (15,-60,3), (29,-60,3), (41,-60,3), (51,-60,3)
+		BlockPos n15 = new BlockPos(15, -60, 3);
+		BlockPos n29 = new BlockPos(29, -60, 3);
+		BlockPos n41 = new BlockPos(41, -60, 3);
+		BlockPos n51 = new BlockPos(51, -60, 3);
+		java.util.UUID chainA = java.util.UUID.fromString("00000000-0000-0000-0000-0000000000a1");
+		java.util.UUID chainB = java.util.UUID.fromString("00000000-0000-0000-0000-0000000000b2");
+		java.util.UUID chainC = java.util.UUID.fromString("00000000-0000-0000-0000-0000000000c3");
+
+		List<CatNestMatcher.UnboundNestSlot> chainNests = List.of(
+			new CatNestMatcher.UnboundNestSlot(n15, true),
+			new CatNestMatcher.UnboundNestSlot(n29, true),
+			new CatNestMatcher.UnboundNestSlot(n41, true),
+			new CatNestMatcher.UnboundNestSlot(n51, true)
+		);
+		List<CatNestMatcher.UnboundCatCandidate> chainCats = List.of(
+			new CatNestMatcher.UnboundCatCandidate(chainA, 22.8, -60.0, 3.5),
+			new CatNestMatcher.UnboundCatCandidate(chainB, 35.8, -60.0, 3.5),
+			new CatNestMatcher.UnboundCatCandidate(chainC, 46.8, -60.0, 3.5)
+		);
+
+		Map<BlockPos, java.util.UUID> match = CatNestMatcher.matchOneToOne(chainNests, chainCats);
+		assertEquals(3, match.size());
+		assertNull(match.get(n15), "x15 must remain unmatched when full connected chain is solved");
+		assertEquals(chainA, match.get(n29));
+		assertEquals(chainB, match.get(n41));
+		assertEquals(chainC, match.get(n51));
+
+		// Invariance under order permutation AND adding a disjoint component far away!
+		BlockPos nFar = new BlockPos(200, -60, 3);
+		java.util.UUID catFar = java.util.UUID.fromString("00000000-0000-0000-0000-0000000000f9");
+		List<CatNestMatcher.UnboundNestSlot> withDisjoint = List.of(
+			new CatNestMatcher.UnboundNestSlot(nFar, true),
+			new CatNestMatcher.UnboundNestSlot(n51, true),
+			new CatNestMatcher.UnboundNestSlot(n29, true),
+			new CatNestMatcher.UnboundNestSlot(n15, true),
+			new CatNestMatcher.UnboundNestSlot(n41, true)
+		);
+		List<CatNestMatcher.UnboundCatCandidate> catsWithDisjoint = List.of(
+			new CatNestMatcher.UnboundCatCandidate(catFar, 201.0, -60.0, 3.5),
+			new CatNestMatcher.UnboundCatCandidate(chainC, 46.8, -60.0, 3.5),
+			new CatNestMatcher.UnboundCatCandidate(chainA, 22.8, -60.0, 3.5),
+			new CatNestMatcher.UnboundCatCandidate(chainB, 35.8, -60.0, 3.5)
+		);
+		Map<BlockPos, java.util.UUID> match2 = CatNestMatcher.matchOneToOne(withDisjoint, catsWithDisjoint);
+		assertNull(match2.get(n15));
+		assertEquals(chainA, match2.get(n29));
+		assertEquals(chainB, match2.get(n41));
+		assertEquals(chainC, match2.get(n51));
+		assertEquals(catFar, match2.get(nFar));
+	}
 }

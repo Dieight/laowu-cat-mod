@@ -2,6 +2,10 @@
 
 本项目严格执行语义化版本控制（`x.y.Z`）：**每轮玩家试玩反馈优化出包，或每次审核退回修改后的新候选，一律递增末位 `Z`**，保证 JAR 文件名、`fabric.mod.json` 版本号与 Git 提交一一对应，绝不原地覆盖复用旧版本号。
 
+## [1.2.7] - 2026-12-30（审回修复：跨区块二分图连通分量闭包匹配，彻底统一看板/猫窝/派遣域）
+- **修复 · 同主人跨区块多窝连锁候选仍出现分身与看板/本地窝不一致（关闭 `#59` 阻断 `P5-E`）**：将 `CatNestBlockEntity#matchUnboundNestsToCats` 从依赖固定 `seed ± 2 chunk` 半径的窗口收集重构为**基于已加载二分图（`CatNestMatcher#isUnboundInRange`）的精确连通分量 BFS 闭包**（带单次调用级区块猫窝缓存，绝不强制加载未加载区块）。无论从单座猫窝（`CatNestScreen` / `tryStartExpedition` / 缓存校验）还是从多窝集合（`DispatchBoardBlockEntity`）发起查询，均求解完全相同的连通分量域，彻底消除跨 3+ 区块长链（如 4 窝 3 猫 `x15/x29/x41/x51`）因种子集合不同而产生的重复候选与看板/猫窝结果分歧。
+- **测试**：新增 JUnit 单元测试 `catNestMatcherConnectedComponentInvarianceMatchesCrossChunkChain`（共 18 项），以及真实客户端跨 4 区块端到端回归 `P5-E`（4 窝 3 猫跨 chunk 静态验证零重复 UUID、空尾窝 `x15` 拒绝派遣、中段窝 `x29` 真实按钮准确派 `ChainA`、远端 `x51` 撤粮后跨区块动态顺移 `x15 == ChainA` 双界面一致）。
+
 ## [1.2.6] - 2026-12-30（审回修复：统一球形搜索边界、按查看者归属过滤与点击目标 UUID 防换猫校验）
 - **修复 · 单主人斜向搜索边界导致看板与猫窝判定不一致（关闭 `#57` 阻断 `P5-C`）**：在 `CatNestMatcher` 统一定义唯一规范距离判定（未绑定猫为 10.5 格欧氏球形且 `|dy|≤5.5`，已绑定猫为 16.0 格欧氏球形），`CatNestMatcher#matchOneToOne`、`CatNestBlockEntity#findEligibleCat`、`validateOrClearCandidateCache`、`createSyncData`、`createBoardEntry` 与 `tryStartExpedition` 全部复用同一资格与距离口径，彻底消除斜角（如 `distSqr=173.23`）看板显示可派而猫窝 GUI 显示空置的分歧。
 - **修复 · 多主人视角下看板显示他人猫却静默派遣自己另一只猫（关闭 `#57` 阻断 `P5-D`）**：`DispatchBoardBlockEntity` 将世界共享告示摘要（`refreshAndSync`）与玩家个人操作界面快照（`createSyncDataForPlayer`）彻底分离；统一派遣看板 GUI 与猫窝 GUI 均按当前查看玩家 UUID 过滤并标明归属（已绑定他人的猫窝在两处界面均明确标记 `非本人猫窝` 且禁用出发）。

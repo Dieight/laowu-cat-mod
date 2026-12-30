@@ -14,6 +14,7 @@ import com.laowu.expedition.ExpeditionTerrain;
 import com.laowu.expedition.FoodBonusRegistry;
 import com.laowu.expedition.FoodEffect;
 import com.laowu.network.LaowuNetworking;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -37,6 +38,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.ContainerHelper;
@@ -1128,8 +1130,14 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 	}
 
 	/**
-	 * Performs globally deduplicated 1-to-1 matching between loaded unbound idle Cat Nests around
-	 * {@code seedNests} and nearby unbound dispatchable adult cats using {@link CatNestMatcher}.
+	 * Performs seed-independent globally deduplicated 1-to-1 matching between loaded unbound idle
+	 * Cat Nests and unbound dispatchable adult cats by computing the EXACT connected-component
+	 * closure of the bipartite range graph ({@link CatNestMatcher#isUnboundInRange}) starting from
+	 * {@code seedNests} (never loads unloaded chunks).
+	 * Because disjoint components share no nests or cats, single-nest queries (Cat Nest GUI /
+	 * tryStartExpedition / cache validation) and multi-nest queries (Unified Dispatch Board) ALWAYS
+	 * solve the EXACT same component domain and produce identical 1-to-1 assignments even across
+	 * multi-chunk chains!
 	 */
 	public static Map<BlockPos, Cat> matchUnboundNestsToCats(
 		ServerLevel serverLevel,
@@ -1139,64 +1147,96 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		if (seedNests.isEmpty()) {
 			return Map.of();
 		}
-		// Collect loaded unbound idle nests within 2 chunks of every seed nest (fast, never loads chunks!)
-		Map<BlockPos, CatNestBlockEntity> unboundNests = new LinkedHashMap<>();
-		Set<Long> visitedChunks = new HashSet<>();
+		Map<BlockPos, CatNestBlockEntity> visitedNests = new LinkedHashMap<>();
+		ArrayDeque<CatNestBlockEntity> nestQueue = new ArrayDeque<>();
 		for (CatNestBlockEntity seed : seedNests) {
-			if (seed == null || seed.isRemoved()) continue;
-			if (seed.isUnboundIdleAdultNest()) {
-				unboundNests.putIfAbsent(seed.getBlockPos().immutable(), seed);
+			if (seed != null && !seed.isRemoved() && seed.isUnboundIdleAdultNest()) {
+				BlockPos pos = seed.getBlockPos().immutable();
+				if (visitedNests.putIfAbsent(pos, seed) == null) {
+					nestQueue.add(seed);
+				}
 			}
-			int baseCx = seed.getBlockPos().getX() >> 4;
-			int baseCz = seed.getBlockPos().getZ() >> 4;
-			for (int cx = baseCx - 2; cx <= baseCx + 2; cx++) {
-				for (int cz = baseCz - 2; cz <= baseCz + 2; cz++) {
-					long ck = (((long) cx) << 32) ^ (cz & 0xFFFFFFFFL);
-					if (!visitedChunks.add(ck)) continue;
-					LevelChunk chunk = serverLevel.getChunkSource().getChunkNow(cx, cz);
-					if (chunk == null) continue;
-					for (BlockEntity be : chunk.getBlockEntities().values()) {
-						if (be instanceof CatNestBlockEntity candidate && !candidate.isRemoved()
-							&& candidate.isUnboundIdleAdultNest()) {
-							unboundNests.putIfAbsent(candidate.getBlockPos().immutable(), candidate);
+		}
+		if (nestQueue.isEmpty()) {
+			return Map.of();
+		}
+
+		Map<UUID, Cat> visitedCats = new LinkedHashMap<>();
+		Map<Long, List<CatNestBlockEntity>> chunkNestCache = new HashMap<>();
+		final double catPadXZ = CatNestMatcher.UNBOUND_RANGE_XZ + 0.5;
+		final double catPadY = CatNestMatcher.UNBOUND_RANGE_Y + 0.5;
+		final double nestChunkPad = CatNestMatcher.UNBOUND_RANGE_XZ + 1.0;
+
+		while (!nestQueue.isEmpty()) {
+			CatNestBlockEntity nest = nestQueue.poll();
+			BlockPos np = nest.getBlockPos();
+			double cx0 = np.getX() + 0.5;
+			double cy0 = np.getY() + 0.5;
+			double cz0 = np.getZ() + 0.5;
+			AABB catBox = new AABB(
+				cx0 - catPadXZ, cy0 - catPadY, cz0 - catPadXZ,
+				cx0 + catPadXZ, cy0 + catPadY, cz0 + catPadXZ
+			);
+			List<Cat> nearbyCats = serverLevel.getEntitiesOfClass(Cat.class, catBox, c ->
+				isDispatchableAdultCat(c, ownerUuidFilter)
+					&& ((LaowuCatAccess) c).laowu$getBoundNestPos() == null
+					&& CatNestMatcher.isUnboundInRange(np, c.getX(), c.getY(), c.getZ())
+			);
+			for (Cat cat : nearbyCats) {
+				if (visitedCats.putIfAbsent(cat.getUUID(), cat) != null) {
+					continue;
+				}
+				int minCx = Mth.floor(cat.getX() - nestChunkPad) >> 4;
+				int maxCx = Mth.floor(cat.getX() + nestChunkPad) >> 4;
+				int minCz = Mth.floor(cat.getZ() - nestChunkPad) >> 4;
+				int maxCz = Mth.floor(cat.getZ() + nestChunkPad) >> 4;
+				for (int cx = minCx; cx <= maxCx; cx++) {
+					for (int cz = minCz; cz <= maxCz; cz++) {
+						long ck = (((long) cx) << 32) ^ (cz & 0xFFFFFFFFL);
+						List<CatNestBlockEntity> chunkNests = chunkNestCache.get(ck);
+						if (chunkNests == null) {
+							LevelChunk chunk = serverLevel.getChunkSource().getChunkNow(cx, cz);
+							if (chunk == null) {
+								chunkNests = List.of();
+							} else {
+								List<CatNestBlockEntity> found = null;
+								for (BlockEntity be : chunk.getBlockEntities().values()) {
+									if (be instanceof CatNestBlockEntity candidate && !candidate.isRemoved()
+										&& candidate.isUnboundIdleAdultNest()) {
+										if (found == null) {
+											found = new ArrayList<>();
+										}
+										found.add(candidate);
+									}
+								}
+								chunkNests = found != null ? found : List.of();
+							}
+							chunkNestCache.put(ck, chunkNests);
+						}
+						for (CatNestBlockEntity other : chunkNests) {
+							BlockPos otherPos = other.getBlockPos();
+							if (!visitedNests.containsKey(otherPos)
+								&& CatNestMatcher.isUnboundInRange(otherPos, cat.getX(), cat.getY(), cat.getZ())) {
+								BlockPos imm = otherPos.immutable();
+								visitedNests.put(imm, other);
+								nestQueue.add(other);
+							}
 						}
 					}
 				}
 			}
 		}
-		if (unboundNests.isEmpty()) {
+
+		if (visitedCats.isEmpty()) {
 			return Map.of();
 		}
 
-		int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
-		int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
-		List<CatNestMatcher.UnboundNestSlot> slots = new ArrayList<>(unboundNests.size());
-		for (CatNestBlockEntity nest : unboundNests.values()) {
-			BlockPos p = nest.getBlockPos();
-			if (p.getX() < minX) minX = p.getX();
-			if (p.getY() < minY) minY = p.getY();
-			if (p.getZ() < minZ) minZ = p.getZ();
-			if (p.getX() > maxX) maxX = p.getX();
-			if (p.getY() > maxY) maxY = p.getY();
-			if (p.getZ() > maxZ) maxZ = p.getZ();
-			slots.add(new CatNestMatcher.UnboundNestSlot(p.immutable(), nest.hasValidFood()));
+		List<CatNestMatcher.UnboundNestSlot> slots = new ArrayList<>(visitedNests.size());
+		for (Map.Entry<BlockPos, CatNestBlockEntity> entry : visitedNests.entrySet()) {
+			slots.add(new CatNestMatcher.UnboundNestSlot(entry.getKey(), entry.getValue().hasValidFood()));
 		}
-
-		AABB searchBox = new AABB(
-			minX - CatNestMatcher.UNBOUND_RANGE_XZ, minY - CatNestMatcher.UNBOUND_RANGE_Y, minZ - CatNestMatcher.UNBOUND_RANGE_XZ,
-			maxX + 1.0 + CatNestMatcher.UNBOUND_RANGE_XZ, maxY + 1.0 + CatNestMatcher.UNBOUND_RANGE_Y, maxZ + 1.0 + CatNestMatcher.UNBOUND_RANGE_XZ
-		);
-		List<Cat> eligibleCats = serverLevel.getEntitiesOfClass(Cat.class, searchBox, c ->
-			isDispatchableAdultCat(c, ownerUuidFilter) && ((LaowuCatAccess) c).laowu$getBoundNestPos() == null
-		);
-		if (eligibleCats.isEmpty()) {
-			return Map.of();
-		}
-
-		Map<UUID, Cat> catById = new HashMap<>(eligibleCats.size());
-		List<CatNestMatcher.UnboundCatCandidate> candidates = new ArrayList<>(eligibleCats.size());
-		for (Cat c : eligibleCats) {
-			catById.put(c.getUUID(), c);
+		List<CatNestMatcher.UnboundCatCandidate> candidates = new ArrayList<>(visitedCats.size());
+		for (Cat c : visitedCats.values()) {
 			candidates.add(new CatNestMatcher.UnboundCatCandidate(c.getUUID(), c.getX(), c.getY(), c.getZ()));
 		}
 
@@ -1206,7 +1246,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		}
 		Map<BlockPos, Cat> matchedCats = new HashMap<>(matchedIds.size());
 		for (Map.Entry<BlockPos, UUID> entry : matchedIds.entrySet()) {
-			Cat c = catById.get(entry.getValue());
+			Cat c = visitedCats.get(entry.getValue());
 			if (c != null) {
 				matchedCats.put(entry.getKey(), c);
 			}

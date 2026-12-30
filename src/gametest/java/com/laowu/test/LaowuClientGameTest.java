@@ -3242,6 +3242,234 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			level.setBlock(p5dBoardPos, Blocks.AIR.defaultBlockState(), 3);
 		});
 		context.waitTicks(2);
+
+		// ==================== P5-E: v1.2.7 Cross-Chunk Connected-Component Chain Consistency (4 Nests / 3 Cats) ====================
+		// Exact repro across 4 distinct chunks (cx+0, cx+1, cx+2, cx+3):
+		//   Nests (each 2 bread, unbound): chunkBase + 15, +29, +41, +51 (x51 is 3 chunks from x15!)
+		//   Cats (stationary same-owner adults): ChainA (+22.8), ChainB (+35.8), ChainC (+46.8)
+		//   Board (+32, z-2) bound to all 4 nests (all within 32m).
+		// Connected-component BFS MUST make Board GUI, EVERY single Cat Nest GUI (x15/x29/x41/x51), AND dispatch execution
+		// agree 100%: x15=EMPTY (refuses dispatch), x29=ChainA, x41=ChainB, x51=ChainC — ZERO duplicate UUIDs!
+		final int p5eChunkOriginX = (base.getX() >> 4) << 4;
+		final int p5eY = base.getY();
+		final int p5eZ = base.getZ() + 3;
+		BlockPos[] p5eNests = new BlockPos[]{
+			new BlockPos(p5eChunkOriginX + 15, p5eY, p5eZ),
+			new BlockPos(p5eChunkOriginX + 29, p5eY, p5eZ),
+			new BlockPos(p5eChunkOriginX + 41, p5eY, p5eZ),
+			new BlockPos(p5eChunkOriginX + 51, p5eY, p5eZ)
+		};
+		BlockPos p5eBoardPos = new BlockPos(p5eChunkOriginX + 32, p5eY + 1, p5eZ - 2);
+		final Cat[] p5eCats = new Cat[3]; // [0]=ChainA, [1]=ChainB, [2]=ChainC
+		final String[] p5eUuids = new String[3];
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			for (Cat c : level.getEntitiesOfClass(Cat.class, new AABB(p5eBoardPos).inflate(48.0))) {
+				c.discard();
+			}
+			// Build flat quartz corridor across all 4 chunks so every nest & cat sits on solid ground
+			for (int x = p5eChunkOriginX + 12; x <= p5eChunkOriginX + 54; x++) {
+				for (int z = p5eZ - 4; z <= p5eZ + 3; z++) {
+					level.setBlock(new BlockPos(x, p5eY - 1, z), Blocks.SMOOTH_QUARTZ.defaultBlockState(), 3);
+					for (int dy = 0; dy <= 3; dy++) {
+						level.setBlock(new BlockPos(x, p5eY + dy, z), Blocks.AIR.defaultBlockState(), 3);
+					}
+				}
+			}
+			// Assert all 4 nests truly span 4 distinct chunks (distance from nest[0] to nest[3] == 3 chunks!)
+			if (((p5eNests[3].getX() >> 4) - (p5eNests[0].getX() >> 4)) != 3) {
+				throw new AssertionError("P5-E setup error: expected 3-chunk span between x15 and x51!");
+			}
+			level.setBlock(p5eBoardPos, LaowuBlocksAndItems.DISPATCH_BOARD.defaultBlockState()
+				.setValue(DispatchBoardBlock.FACING, Direction.NORTH), 3);
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(p5eBoardPos);
+			for (BlockPos np : p5eNests) {
+				level.setBlock(np, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+				CatNestBlockEntity nest = (CatNestBlockEntity) level.getBlockEntity(np);
+				nest.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.BREAD, 2));
+				board.bindNest(np);
+			}
+
+			String[] names = new String[]{"ChainA", "ChainB", "ChainC"};
+			double[] xs = new double[]{p5eChunkOriginX + 22.8, p5eChunkOriginX + 35.8, p5eChunkOriginX + 46.8};
+			for (int i = 0; i < 3; i++) {
+				Cat c = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+				c.tame(player);
+				c.setCustomName(Component.literal(names[i]));
+				c.setPos(xs[i], p5eY, p5eZ + 0.5);
+				c.setOrderedToSit(true);
+				level.addFreshEntity(c);
+				p5eCats[i] = c;
+				p5eUuids[i] = c.getUUID().toString();
+			}
+			for (BlockPos np : p5eNests) {
+				if (!level.isLoaded(np)) {
+					throw new AssertionError("P5-E: Nest not loaded at " + np);
+				}
+			}
+			board.refreshAndSync(level);
+			player.teleportTo(p5eBoardPos.getX() + 0.5, p5eY, p5eBoardPos.getZ() - 1.5);
+		});
+		context.waitTicks(12);
+
+		// 1) Open Dispatch Board GUI -> MUST show x15=EMPTY, x29=ChainA, x41=ChainB, x51=ChainC!
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(p5eBoardPos), Direction.NORTH, p5eBoardPos, false)));
+		context.waitForScreen(DispatchBoardScreen.class);
+		context.waitTicks(3);
+		context.takeScreenshot(TestScreenshotOptions.of("14_p5e_chain_board_gui").withSize(1280, 720));
+		context.runOnClient(mc -> {
+			DispatchBoardMenu bm = (DispatchBoardMenu) mc.player.containerMenu;
+			List<BoardNestEntry> entries = bm.syncData().entries();
+			if (entries.size() != 4) {
+				throw new AssertionError("P5-E: Expected 4 board entries, got " + entries.size());
+			}
+			BoardNestEntry e0 = entries.get(0);
+			if (e0.statusCode() != BoardNestEntry.STATUS_EMPTY || e0.dispatchable()
+				|| !e0.catName().isEmpty() || !e0.targetCatUuid().isEmpty()) {
+				throw new AssertionError("P5-E: Board x15 must be STATUS_EMPTY! e0=" + e0);
+			}
+			String[] expNames = new String[]{"ChainA", "ChainB", "ChainC"};
+			for (int i = 0; i < 3; i++) {
+				BoardNestEntry ei = entries.get(i + 1);
+				if (!expNames[i].equals(ei.catName()) || !ei.dispatchable() || !p5eUuids[i].equals(ei.targetCatUuid())) {
+					throw new AssertionError("P5-E: Board row " + (i + 1) + " expected " + expNames[i] + ", got " + ei);
+				}
+			}
+			mc.player.closeContainer();
+		});
+		context.waitTicks(2);
+
+		// 2) Walk to and open ALL 4 individual Cat Nest GUIs -> MUST match Board 1-to-1 with ZERO duplicate UUIDs!
+		final Set<String> p5eSeenNestUuids = new HashSet<>();
+		String[] p5eExpNestNames = new String[]{"", "ChainA", "ChainB", "ChainC"};
+		String[] p5eExpNestUuids = new String[]{"", p5eUuids[0], p5eUuids[1], p5eUuids[2]};
+		for (int i = 0; i < 4; i++) {
+			final int idx = i;
+			final BlockPos np = p5eNests[idx];
+			singleplayer.getServer().runOnServer(server -> {
+				ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+				player.teleportTo(np.getX() + 0.5, p5eY, np.getZ() - 1.5);
+			});
+			context.waitTicks(3);
+			context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+				new BlockHitResult(Vec3.atCenterOf(np), Direction.UP, np, false)));
+			context.waitForScreen(CatNestScreen.class);
+			context.waitTicks(2);
+			if (idx == 0) {
+				context.takeScreenshot(TestScreenshotOptions.of("15_p5e_chain_x15_nest_gui").withSize(1280, 720));
+			}
+			context.runOnClient(mc -> {
+				CatNestMenu nm = (CatNestMenu) mc.player.containerMenu;
+				boolean expHas = idx > 0;
+				if (nm.syncData().hasCandidateCat() != expHas
+					|| !p5eExpNestNames[idx].equals(nm.syncData().catName())
+					|| !p5eExpNestUuids[idx].equals(nm.syncData().targetCatUuid())) {
+					throw new AssertionError("P5-E: Nest[" + idx + "] GUI mismatched canonical chain! sync=" + nm.syncData()
+						+ ", expectedName=" + p5eExpNestNames[idx]);
+				}
+				if (expHas && !p5eSeenNestUuids.add(nm.syncData().targetCatUuid())) {
+					throw new AssertionError("P5-E: Duplicate cat UUID across individual Cat Nest GUIs! uuid="
+						+ nm.syncData().targetCatUuid());
+				}
+			});
+			if (idx == 0) {
+				// Raw dispatch attempt on empty x15 MUST refuse cleanly (0 food consumed, ChainA untouched!)
+				context.runOnClient(mc -> ClientPlayNetworking.send(new LaowuNetworking.NestActionPayload(
+					np, LaowuNetworking.ACTION_DISPATCH, ExpeditionTerrain.LOWLAND.id(), p5eUuids[0]
+				)));
+				context.waitTicks(4);
+				singleplayer.getServer().runOnServer(server -> {
+					ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+					ServerLevel level = (ServerLevel) player.level();
+					CatNestBlockEntity n15 = (CatNestBlockEntity) level.getBlockEntity(np);
+					if (n15.isAwaitingDeparture() || n15.getBoundCatUuid() != null
+						|| n15.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 2
+						|| n15.tryStartExpedition(player, ExpeditionTerrain.LOWLAND)) {
+						throw new AssertionError("P5-E: Empty chain-end x15 illegally dispatched ChainA!");
+					}
+				});
+			}
+			context.runOnClient(mc -> mc.player.closeContainer());
+			context.waitTicks(2);
+		}
+		if (p5eSeenNestUuids.size() != 3) {
+			throw new AssertionError("P5-E: Expected 3 unique cat UUIDs across 4 nests, got " + p5eSeenNestUuids.size());
+		}
+
+		// 3) Real button click on x29 Cat Nest GUI -> MUST dispatch ChainA cleanly while x15 stays EMPTY!
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			player.teleportTo(p5eNests[1].getX() + 0.5, p5eY, p5eNests[1].getZ() - 1.5);
+		});
+		context.waitTicks(3);
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(p5eNests[1]), Direction.UP, p5eNests[1], false)));
+		context.waitForScreen(CatNestScreen.class);
+		context.waitTicks(2);
+		context.clickScreenButton("laowu.nest.btn.dispatch");
+		context.waitTicks(4);
+		context.runOnClient(mc -> mc.player.closeContainer());
+		context.waitTicks(2);
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			CatNestBlockEntity n29 = (CatNestBlockEntity) level.getBlockEntity(p5eNests[1]);
+			if (!n29.isAwaitingDeparture() || !p5eCats[0].getUUID().equals(n29.getBoundCatUuid())
+				|| n29.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 1) {
+				throw new AssertionError("P5-E: Real click on x29 failed to dispatch ChainA! bound="
+					+ n29.getBoundCatUuid() + ", food=" + n29.getItem(CatNestBlockEntity.SLOT_FOOD).getCount());
+			}
+			// 4) Dynamic cross-chunk shift: recall & unbind x29, remove food from far x51 -> x15 MUST now match ChainA on BOTH Board & x15 GUI!
+			n29.recallEarly(player);
+			n29.unbindCat();
+			p5eCats[0].setPos(p5eChunkOriginX + 22.8, p5eY, p5eZ + 0.5);
+			p5eCats[0].setOrderedToSit(true);
+			CatNestBlockEntity n51 = (CatNestBlockEntity) level.getBlockEntity(p5eNests[3]);
+			n51.setItem(CatNestBlockEntity.SLOT_FOOD, ItemStack.EMPTY);
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(p5eBoardPos);
+			board.refreshAndSync(level);
+			player.teleportTo(p5eNests[0].getX() + 0.5, p5eY, p5eNests[0].getZ() - 1.5);
+		});
+		context.waitTicks(4);
+
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(p5eNests[0]), Direction.UP, p5eNests[0], false)));
+		context.waitForScreen(CatNestScreen.class);
+		context.waitTicks(2);
+		context.runOnClient(mc -> {
+			CatNestMenu nm = (CatNestMenu) mc.player.containerMenu;
+			if (!nm.syncData().hasCandidateCat() || !"ChainA".equals(nm.syncData().catName())
+				|| !p5eUuids[0].equals(nm.syncData().targetCatUuid())) {
+				throw new AssertionError("P5-E(shift): Removing food on far x51 should shift ChainA to x15! sync=" + nm.syncData());
+			}
+			mc.player.closeContainer();
+		});
+		context.waitTicks(2);
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(p5eBoardPos);
+			List<BoardNestEntry> entries = board.createSyncDataForPlayer(level, player).entries();
+			if (!"ChainA".equals(entries.get(0).catName()) || !"ChainB".equals(entries.get(1).catName())
+				|| !"ChainC".equals(entries.get(2).catName())
+				|| entries.get(3).statusCode() != BoardNestEntry.STATUS_EMPTY) {
+				throw new AssertionError("P5-E(shift): Board did not agree with x15 after far x51 food removal! entries=" + entries);
+			}
+			for (Cat c : p5eCats) {
+				if (c != null && c.isAlive()) c.discard();
+			}
+			for (BlockPos np : p5eNests) {
+				level.setBlock(np, Blocks.AIR.defaultBlockState(), 3);
+			}
+			level.setBlock(p5eBoardPos, Blocks.AIR.defaultBlockState(), 3);
+			player.teleportTo(base.getX() + 0.5, base.getY(), base.getZ() + 0.5);
+		});
+		context.waitTicks(2);
 	}
 
 	/**
