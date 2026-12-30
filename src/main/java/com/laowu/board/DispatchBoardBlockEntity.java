@@ -6,6 +6,8 @@ import com.laowu.nest.CatNestBlockEntity;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import net.minecraft.world.entity.animal.feline.Cat;
 import net.fabricmc.fabric.api.menu.v1.ExtendedMenuProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderGetter;
@@ -97,12 +99,22 @@ public final class DispatchBoardBlockEntity extends BlockEntity implements Exten
 	}
 
 	public void refreshAndSync(ServerLevel serverLevel) {
+		// Pre-collect loaded Cat Nests and run ONE globally deduplicated 1-to-1 unbound cat match
+		// so extra empty nests NEVER clone the same unbound cat when Cat Nests outnumber cats!
+		List<CatNestBlockEntity> loadedNests = new ArrayList<>(this.boundNests.size());
+		for (BlockPos pos : this.boundNests) {
+			if (serverLevel.isLoaded(pos) && serverLevel.getBlockEntity(pos) instanceof CatNestBlockEntity nest) {
+				loadedNests.add(nest);
+			}
+		}
+		Map<BlockPos, Cat> unboundMatches = CatNestBlockEntity.matchUnboundNestsToCats(serverLevel, loadedNests, null);
+
 		List<BoardNestEntry> fresh = new ArrayList<>(this.boundNests.size());
 		for (BlockPos pos : this.boundNests) {
 			if (!serverLevel.isLoaded(pos)) {
 				fresh.add(BoardNestEntry.unloaded(pos, false));
 			} else if (serverLevel.getBlockEntity(pos) instanceof CatNestBlockEntity nest) {
-				fresh.add(nest.createBoardEntry(serverLevel));
+				fresh.add(nest.createBoardEntry(serverLevel, unboundMatches.get(pos)));
 			} else {
 				fresh.add(BoardNestEntry.unloaded(pos, true));
 			}

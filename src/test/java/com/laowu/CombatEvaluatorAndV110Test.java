@@ -6,6 +6,8 @@ import com.google.gson.JsonParser;
 import com.laowu.cat.LaowuActionState;
 import com.laowu.cat.LaowuCatNames;
 import com.laowu.cat.LaowuCombatEvaluator;
+import com.laowu.nest.CatNestMatcher;
+import net.minecraft.core.BlockPos;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -161,5 +163,78 @@ class CombatEvaluatorAndV110Test {
 		assertEquals(LaowuCatNames.DEFAULT_KEY, LaowuCatNames.coatKeyForVariantPath("unknown_mod_coat"));
 		assertEquals(LaowuCatNames.DEFAULT_KEY, LaowuCatNames.coatKeyForVariantPath(""));
 		assertEquals("麻薯大王", LaowuCatNames.resolveDisplayString("麻薯大王"));
+	}
+
+	@Test
+	void catNestMatcherNeverDuplicatesSingleCatAcrossMultipleNestsAndPrioritizesFedNests() {
+		BlockPos n1 = new BlockPos(0, 64, 0);
+		BlockPos n2 = new BlockPos(1, 64, 0);
+		BlockPos n3 = new BlockPos(0, 64, 1);
+		BlockPos n4 = new BlockPos(1, 64, 1);
+		java.util.UUID cat1 = java.util.UUID.fromString("00000000-0000-0000-0000-000000000001");
+		java.util.UUID cat2 = java.util.UUID.fromString("00000000-0000-0000-0000-000000000002");
+
+		// A) 4 empty nests, 1 unbound cat closest to n1 -> ONLY n1 gets cat1; 3 nests stay vacant!
+		List<CatNestMatcher.UnboundNestSlot> fourUnfed = List.of(
+			new CatNestMatcher.UnboundNestSlot(n1, false),
+			new CatNestMatcher.UnboundNestSlot(n2, false),
+			new CatNestMatcher.UnboundNestSlot(n3, false),
+			new CatNestMatcher.UnboundNestSlot(n4, false)
+		);
+		Map<BlockPos, java.util.UUID> oneCatMatch = CatNestMatcher.matchOneToOne(
+			fourUnfed,
+			List.of(new CatNestMatcher.UnboundCatCandidate(cat1, 0.3, 64.0, 0.2))
+		);
+		assertEquals(1, oneCatMatch.size(), "1 cat must match at most 1 of 4 empty nests");
+		assertEquals(cat1, oneCatMatch.get(n1));
+
+		// B) 4 empty nests, 2 unbound cats -> 2 distinct nests matched to 2 distinct cats!
+		Map<BlockPos, java.util.UUID> twoCatMatch = CatNestMatcher.matchOneToOne(
+			fourUnfed,
+			List.of(
+				new CatNestMatcher.UnboundCatCandidate(cat1, 0.4, 64.0, 0.4),
+				new CatNestMatcher.UnboundCatCandidate(cat2, 0.6, 64.0, 1.4)
+			)
+		);
+		assertEquals(2, twoCatMatch.size());
+		assertEquals(2, new HashSet<>(twoCatMatch.values()).size(), "Each cat UUID must be assigned at most once");
+		assertEquals(cat1, twoCatMatch.get(n1));
+		assertEquals(cat2, twoCatMatch.get(n3));
+
+		// C) 4 nests where ONLY n4 has valid food + 1 cat sitting right on n1 -> fed n4 claims cat1 uniquely!
+		List<CatNestMatcher.UnboundNestSlot> n4Fed = List.of(
+			new CatNestMatcher.UnboundNestSlot(n1, false),
+			new CatNestMatcher.UnboundNestSlot(n2, false),
+			new CatNestMatcher.UnboundNestSlot(n3, false),
+			new CatNestMatcher.UnboundNestSlot(n4, true)
+		);
+		Map<BlockPos, java.util.UUID> fedMatch = CatNestMatcher.matchOneToOne(
+			n4Fed,
+			List.of(new CatNestMatcher.UnboundCatCandidate(cat1, 0.5, 64.0, 0.5))
+		);
+		assertEquals(1, fedMatch.size());
+		assertEquals(cat1, fedMatch.get(n4), "Fed unbound nest should claim the lone unbound cat without cloning");
+		assertNull(fedMatch.get(n1));
+
+		// D) All 4 nests fed + 1 cat -> nearest nest wins, still strictly 1 match!
+		List<CatNestMatcher.UnboundNestSlot> allFed = List.of(
+			new CatNestMatcher.UnboundNestSlot(n1, true),
+			new CatNestMatcher.UnboundNestSlot(n2, true),
+			new CatNestMatcher.UnboundNestSlot(n3, true),
+			new CatNestMatcher.UnboundNestSlot(n4, true)
+		);
+		Map<BlockPos, java.util.UUID> allFedMatch = CatNestMatcher.matchOneToOne(
+			allFed,
+			List.of(new CatNestMatcher.UnboundCatCandidate(cat1, 1.6, 64.0, 0.4))
+		);
+		assertEquals(1, allFedMatch.size());
+		assertEquals(cat1, allFedMatch.get(n2));
+
+		// E) Out-of-range cat matches 0 nests
+		Map<BlockPos, java.util.UUID> farMatch = CatNestMatcher.matchOneToOne(
+			fourUnfed,
+			List.of(new CatNestMatcher.UnboundCatCandidate(cat1, 20.0, 64.0, 0.0))
+		);
+		assertTrue(farMatch.isEmpty());
 	}
 }

@@ -22,7 +22,9 @@ public record CatNestSyncData(
 	String temperamentKey,
 	String lastDiarySummary,
 	boolean convertTableLoaded,
-	boolean farmersDelightLoaded
+	boolean farmersDelightLoaded,
+	boolean hasBoundAdult,
+	int boundKittenCount
 ) {
 	public static final StreamCodec<RegistryFriendlyByteBuf, CatNestSyncData> STREAM_CODEC = new StreamCodec<>() {
 		@Override
@@ -40,7 +42,9 @@ public record CatNestSyncData(
 				buf.readUtf(64),
 				buf.readUtf(256),
 				buf.readBoolean(),
-				buf.readBoolean()
+				buf.readBoolean(),
+				buf.readBoolean(),
+				buf.readVarInt()
 			);
 		}
 
@@ -59,6 +63,8 @@ public record CatNestSyncData(
 			buf.writeUtf(data.lastDiarySummary, 256);
 			buf.writeBoolean(data.convertTableLoaded);
 			buf.writeBoolean(data.farmersDelightLoaded);
+			buf.writeBoolean(data.hasBoundAdult);
+			buf.writeVarInt(data.boundKittenCount);
 		}
 	};
 

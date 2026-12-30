@@ -26,7 +26,9 @@ public record BoardNestEntry(
 	float catHealth,
 	float catMaxHealth,
 	boolean boundCat,
-	String lastDiarySummary
+	String lastDiarySummary,
+	boolean dispatchable,
+	int boundKittenCount
 ) {
 	public static final int STATUS_IDLE = 0;
 	public static final int STATUS_DEPARTING = 1;
@@ -36,6 +38,8 @@ public record BoardNestEntry(
 	public static final int STATUS_DUELING = 5;
 	public static final int STATUS_UNLOADED = 6;
 	public static final int STATUS_MISSING = 7;
+	public static final int STATUS_EMPTY = 8;
+	public static final int STATUS_KITTEN_NURSERY = 9;
 
 	public static final StreamCodec<RegistryFriendlyByteBuf, BoardNestEntry> STREAM_CODEC = new StreamCodec<>() {
 		@Override
@@ -55,7 +59,9 @@ public record BoardNestEntry(
 				buf.readFloat(),
 				buf.readFloat(),
 				buf.readBoolean(),
-				buf.readUtf(200)
+				buf.readUtf(200),
+				buf.readBoolean(),
+				buf.readVarInt()
 			);
 		}
 
@@ -76,6 +82,8 @@ public record BoardNestEntry(
 			buf.writeFloat(e.catMaxHealth);
 			buf.writeBoolean(e.boundCat);
 			buf.writeUtf(e.lastDiarySummary, 200);
+			buf.writeBoolean(e.dispatchable);
+			buf.writeVarInt(e.boundKittenCount);
 		}
 	};
 
@@ -94,6 +102,8 @@ public record BoardNestEntry(
 			case STATUS_READY -> 0xFF1F7FA8;
 			case STATUS_RESTING -> 0xFF6B59C9;
 			case STATUS_DUELING -> 0xFFC93030;
+			case STATUS_KITTEN_NURSERY -> 0xFFB05CA3;
+			case STATUS_EMPTY -> 0xFF8A8278;
 			default -> 0xFF777068;
 		};
 	}
@@ -119,6 +129,8 @@ public record BoardNestEntry(
 		out.putFloat("MaxHp", catMaxHealth);
 		out.putBoolean("Bound", boundCat);
 		out.putString("Diary", lastDiarySummary);
+		out.putBoolean("Disp", dispatchable);
+		out.putInt("Kits", boundKittenCount);
 	}
 
 	public static BoardNestEntry load(ValueInput in) {
@@ -137,14 +149,16 @@ public record BoardNestEntry(
 			in.getFloatOr("Hp", 0.0F),
 			in.getFloatOr("MaxHp", 0.0F),
 			in.getBooleanOr("Bound", false),
-			in.getStringOr("Diary", "")
+			in.getStringOr("Diary", ""),
+			in.getBooleanOr("Disp", false),
+			in.getIntOr("Kits", 0)
 		);
 	}
 
 	public static BoardNestEntry unloaded(BlockPos pos, boolean missing) {
 		return new BoardNestEntry(
 			pos, "", "", missing ? STATUS_MISSING : STATUS_UNLOADED,
-			0, 0, 0, 0, 0, 0, false, 0.0F, 0.0F, false, ""
+			0, 0, 0, 0, 0, 0, false, 0.0F, 0.0F, false, "", false, 0
 		);
 	}
 }

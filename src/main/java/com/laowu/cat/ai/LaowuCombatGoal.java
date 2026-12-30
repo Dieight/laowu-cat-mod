@@ -43,7 +43,8 @@ public final class LaowuCombatGoal extends Goal {
 
 	@Override
 	public boolean canUse() {
-		if (cat.isPassenger() || access.laowu$isCarried() || cat.isOrderedToSit() || cat.isSleeping() || access.laowu$isDeparting() || access.laowu$isInDuel()) {
+		if (cat.isPassenger() || access.laowu$isCarried() || cat.isOrderedToSit() || cat.isSleeping()
+			|| access.laowu$isDeparting() || access.laowu$isInDuel() || access.laowu$isChasing()) {
 			return false;
 		}
 		if (access.laowu$getRetreatTicks() > 0 || access.laowu$getActionState() == LaowuActionState.CONFUSED) {
@@ -65,7 +66,9 @@ public final class LaowuCombatGoal extends Goal {
 
 	@Override
 	public boolean canContinueToUse() {
-		if (cat.isPassenger() || access.laowu$isCarried() || cat.isOrderedToSit() || access.laowu$isDeparting() || access.laowu$isInDuel() || access.laowu$getRetreatTicks() > 0) {
+		if (cat.isPassenger() || access.laowu$isCarried() || cat.isOrderedToSit()
+			|| access.laowu$isDeparting() || access.laowu$isInDuel() || access.laowu$isChasing()
+			|| access.laowu$getRetreatTicks() > 0) {
 			return false;
 		}
 		LivingEntity target = cat.getTarget();
@@ -80,7 +83,8 @@ public final class LaowuCombatGoal extends Goal {
 			cat.setTarget(null);
 			return false;
 		}
-		return cat.distanceToSqr(target) < 256.0;
+		double maxDistSqr = access.laowu$isSingleThreadLocked() ? 576.0 : 324.0;
+		return cat.distanceToSqr(target) < maxDistSqr;
 	}
 
 	@Override
@@ -89,7 +93,8 @@ public final class LaowuCombatGoal extends Goal {
 		LivingEntity target = cat.getTarget();
 		if (target != null && target.getId() != engagedTargetId) {
 			engagedTargetId = target.getId();
-			if (access.laowu$getHissCooldown() <= 0 && cat.distanceToSqr(target) > 6.0) {
+			if (access.laowu$getHissCooldown() <= 0 && cat.distanceToSqr(target) > 6.0
+				&& access.laowu$getActionState() == LaowuActionState.IDLE) {
 				access.laowu$performHiss(target, false);
 				attackCooldown = 14;
 			}
@@ -101,9 +106,11 @@ public final class LaowuCombatGoal extends Goal {
 
 	@Override
 	public void stop() {
+		cat.setSprinting(false);
 		cat.getNavigation().stop();
 		LivingEntity target = cat.getTarget();
-		if (target != null && (!target.isAlive() || target.isSpectator() || cat.distanceToSqr(target) >= 256.0)) {
+		double maxDistSqr = access.laowu$isSingleThreadLocked() ? 576.0 : 324.0;
+		if (target != null && (!target.isAlive() || target.isSpectator() || cat.distanceToSqr(target) >= maxDistSqr)) {
 			cat.setTarget(null);
 		}
 		comboRemaining = 0;
@@ -169,10 +176,12 @@ public final class LaowuCombatGoal extends Goal {
 			return;
 		}
 
-		// Navigate swiftly toward target
+		// Navigate swiftly toward target (extra relentless sprint pursuit for forced thrown duels & fleeing prey!)
+		boolean fastPursuit = access.laowu$isSingleThreadLocked() || distSqr > 9.0;
+		cat.setSprinting(fastPursuit && distSqr > 4.0);
 		if (--repathTicks <= 0) {
-			repathTicks = 5;
-			double moveSpeed = 1.28 + (laowu / 100.0) * 0.18;
+			repathTicks = fastPursuit ? 3 : 5;
+			double moveSpeed = (fastPursuit ? 1.42 : 1.28) + (laowu / 100.0) * 0.16;
 			cat.getNavigation().moveTo(target, moveSpeed);
 		}
 
@@ -217,8 +226,8 @@ public final class LaowuCombatGoal extends Goal {
 					Vec3 away = cat.position().subtract(target.position()).normalize();
 					cat.setDeltaMovement(away.x * 0.28, 0.18, away.z * 0.28);
 				}
-				// Iconic mid-battle chew-gum pause for sassy/high-XM cats!
-				if (chewCooldown <= 0 && laowu >= 50 && cat.getRandom().nextFloat() < 0.28F) {
+				// Iconic mid-battle chew-gum pause for sassy/high-XM cats (skip if target is actively bolting away!)
+				if (chewCooldown <= 0 && laowu >= 50 && distSqr <= 6.25 && cat.getRandom().nextFloat() < 0.28F) {
 					access.laowu$playChewGum(target);
 					chewCooldown = 80;
 					attackCooldown = Math.max(attackCooldown, 24);

@@ -1682,15 +1682,39 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 		});
 		// Capture 4 sequential phases: 0=bluff charge (t3), 1=high rear-up (t10), 2=double-paw ground slam + dust ring (t15), 3=recoil (t21)!
 		int[] slamWaits = new int[]{3, 7, 5, 6};
+		StringBuilder v3dTrace = new StringBuilder();
+		final boolean[] sawSlamAtRearUp = new boolean[]{false};
 		for (int f = 0; f < 4; f++) {
-			context.waitTicks(slamWaits[f]);
+			for (int wt = 0; wt < slamWaits[f]; wt++) {
+				context.waitTicks(1);
+				final int fi = f;
+				final int wti = wt;
+				singleplayer.getServer().runOnServer(server -> {
+					Cat s = standoffPair[0];
+					Zombie d = slamDummyRef[0];
+					LaowuCatAccess acc = (LaowuCatAccess) s;
+					if (fi == 1 && acc.laowu$getActionState() == LaowuActionState.EARTH_SLAM) {
+						sawSlamAtRearUp[0] = true;
+					}
+					v3dTrace.append("[f").append(fi).append('.').append(wti)
+						.append(" st=").append(server.getTickCount())
+						.append(" act=").append(acc.laowu$getActionState())
+						.append('/').append(acc.laowu$getActionTicks())
+						.append(" tgt=").append(s.getTarget() != null ? s.getTarget().getType().toShortString() : "null")
+						.append(" catX=").append(String.format("%.2f", s.getX()))
+						.append(" zX=").append(String.format("%.2f", d.getX()))
+						.append(" zHp=").append(String.format("%.1f", d.getHealth()))
+						.append("] ");
+				});
+			}
 			context.takeScreenshot(TestScreenshotOptions.of("motion_adult_earth_slam_" + f).withSize(960, 540));
 		}
 		singleplayer.getServer().runOnServer(server -> {
 			Zombie dummy = slamDummyRef[0];
-			if (dummy.getHealth() >= dummy.getMaxHealth() - 0.1F || dummy.getX() <= slamDummyStartXRef[0] + 0.10) {
-				throw new AssertionError("V3D: EARTH_SLAM (老吴撼地掌) failed to apply shockwave damage + knockback! hp="
-					+ dummy.getHealth() + "/" + dummy.getMaxHealth() + ", dx=" + (dummy.getX() - slamDummyStartXRef[0]));
+			if (!sawSlamAtRearUp[0] || dummy.getHealth() >= dummy.getMaxHealth() - 0.1F || dummy.getX() <= slamDummyStartXRef[0] + 0.10) {
+				throw new AssertionError("V3D: EARTH_SLAM (老吴撼地掌) failed to stay active & apply shockwave damage + knockback! sawRearUp="
+					+ sawSlamAtRearUp[0] + ", hp=" + dummy.getHealth() + "/" + dummy.getMaxHealth()
+					+ ", dx=" + (dummy.getX() - slamDummyStartXRef[0]) + " TRACE=" + v3dTrace);
 			}
 			dummy.discard();
 		});
@@ -2428,6 +2452,387 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			}
 			for (Cat c : p4Cats) {
 				if (c != null && c.isAlive()) c.discard();
+			}
+		});
+		context.waitTicks(2);
+
+		// ==================== P5-A: v1.2.5 Forced Cat Duel Pursuit Regression ("一方逃跑另一方追击") ====================
+		// Player grabs fierce Cat A (XM=95) and throws it at gentler Cat B (XM=12, 70% HP).
+		// When Cat B retreats (FLEE) after standoff/entry, Cat A MUST immediately enter active pursuit (laowu$isChasing),
+		// sprint after Cat B across the arena without targeting it as a lethal Mob.target or turning on the thrower,
+		// keep BOTH cats alive above the non-lethal yield floor, and release chase cleanly!
+		final Cat[] p5DuelCats = new Cat[2];
+		final double[] p5ChaseStartPos = new double[2];
+		final boolean[] p5SawChase = new boolean[]{false};
+		final boolean[] p5SawMovedTowardFleeing = new boolean[]{false};
+		final float[] p5ThrowerHpBefore = new float[1];
+
+		singleplayer.getServer().runCommand("difficulty normal");
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			for (int dx = -12; dx <= 12; dx++) {
+				for (int dz = -6; dz <= 16; dz++) {
+					level.setBlock(base.offset(dx, -1, dz), Blocks.SMOOTH_QUARTZ.defaultBlockState(), 3);
+					for (int dy = 0; dy <= 4; dy++) {
+						level.setBlock(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+					}
+				}
+			}
+			player.setGameMode(GameType.SURVIVAL);
+			player.setHealth(player.getMaxHealth());
+			player.teleportTo(base.getX() + 0.5, base.getY(), base.getZ() - 1.0);
+			player.setYRot(0.0F);
+			player.setXRot(8.0F);
+
+			Cat catA = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			Cat catB = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			catA.setPos(base.getX() + 0.5, base.getY(), base.getZ() + 0.4);
+			catB.setPos(base.getX() + 0.5, base.getY(), base.getZ() + 3.6);
+			catA.tame(player);
+			catB.tame(player);
+			catA.setCustomName(Component.literal("追击战神"));
+			catB.setCustomName(Component.literal("溜走小老吴"));
+			((LaowuCatAccess) catA).laowu$setLaowuValue(96);
+			((LaowuCatAccess) catB).laowu$setLaowuValue(10);
+			level.addFreshEntity(catA);
+			level.addFreshEntity(catB);
+			p5DuelCats[0] = catA;
+			p5DuelCats[1] = catB;
+		});
+		context.waitTicks(3);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			Cat catA = p5DuelCats[0];
+			Cat catB = p5DuelCats[1];
+			catA.setHealth(catA.getMaxHealth());
+			catB.setHealth(catB.getMaxHealth() * 0.65F);
+			if (!LaowuCarryHandler.tryGrabCat(player, catA)
+				|| !LaowuCarryHandler.throwCarriedCat(player, catB)) {
+				throw new AssertionError("P5-A: Failed grab/throw for forced duel chase test!");
+			}
+			p5ThrowerHpBefore[0] = player.getHealth();
+		});
+		context.waitTicks(10);
+		singleplayer.getServer().runOnServer(server -> {
+			Cat catA = p5DuelCats[0];
+			Cat catB = p5DuelCats[1];
+			LaowuCatAccess accA = (LaowuCatAccess) catA;
+			LaowuCatAccess accB = (LaowuCatAccess) catB;
+			if (!accA.laowu$isInDuel() || !accB.laowu$isInDuel() || accA.laowu$getStandoffTicks() < 100) {
+				throw new AssertionError("P5-A: Forced duel failed to enter extended standoff! aDuel="
+					+ accA.laowu$isInDuel() + ", bDuel=" + accB.laowu$isInDuel()
+					+ ", standoff=" + accA.laowu$getStandoffTicks());
+			}
+			// Shorten remaining standoff slightly for deterministic test pacing so Phase 2 entry -> Phase 3 flee+chase runs quickly
+			accA.laowu$setStandoffTicks(6);
+			accB.laowu$setStandoffTicks(6);
+		});
+		for (int step = 0; step < 30; step++) {
+			context.waitTicks(4);
+			singleplayer.getServer().runOnServer(server -> {
+				ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+				Cat catA = p5DuelCats[0];
+				Cat catB = p5DuelCats[1];
+				LaowuCatAccess accA = (LaowuCatAccess) catA;
+				LaowuCatAccess accB = (LaowuCatAccess) catB;
+				if (!catA.isAlive() || !catB.isAlive() || catB.getHealth() < 2.5F) {
+					throw new AssertionError("P5-A: Non-lethal floor violated during forced duel chase! A="
+						+ catA.getHealth() + ", B=" + catB.getHealth());
+				}
+				if (catA.getTarget() instanceof Cat || catB.getTarget() instanceof Cat) {
+					throw new AssertionError("P5-A: Cat acquired Cat as lethal Mob.target during chase!");
+				}
+				if (player.getHealth() < p5ThrowerHpBefore[0] || catA.getTarget() == player) {
+					throw new AssertionError("P5-A: Chasing cat turned back on thrower!");
+				}
+				if (accA.laowu$isChasing() && catB.getUUID().equals(accA.laowu$getChaseTargetUuid())) {
+					if (!p5SawChase[0]) {
+						p5SawChase[0] = true;
+						p5ChaseStartPos[0] = catA.getX();
+						p5ChaseStartPos[1] = catA.getZ();
+					} else {
+						double moved = Math.hypot(catA.getX() - p5ChaseStartPos[0], catA.getZ() - p5ChaseStartPos[1]);
+						if (moved >= 1.2) {
+							p5SawMovedTowardFleeing[0] = true;
+						}
+					}
+				}
+			});
+			if (p5SawChase[0] && p5SawMovedTowardFleeing[0]) {
+				break;
+			}
+		}
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			Cat catA = p5DuelCats[0];
+			Cat catB = p5DuelCats[1];
+			if (!p5SawChase[0] || !p5SawMovedTowardFleeing[0]) {
+				throw new AssertionError("P5-A: Winner catA failed to actively pursue fleeing catB! sawChase="
+					+ p5SawChase[0] + ", sawMoved=" + p5SawMovedTowardFleeing[0]
+					+ ", aChasing=" + ((LaowuCatAccess) catA).laowu$isChasing()
+					+ ", bRetreat=" + ((LaowuCatAccess) catB).laowu$getRetreatTicks()
+					+ ", dist=" + catA.distanceTo(catB));
+			}
+			// Verify grabbing fleeing catB immediately cancels catA's chase on the next tick!
+			if (((LaowuCatAccess) catA).laowu$isChasing()) {
+				LaowuCarryHandler.tryGrabCat(player, catB);
+			}
+		});
+		context.waitTicks(4);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			if (((LaowuCatAccess) p5DuelCats[0]).laowu$isChasing()) {
+				throw new AssertionError("P5-A: Rescuing fleeing catB did not cleanly cancel catA's chase!");
+			}
+			if (LaowuCarryHandler.getCarriedCat(player) != null) {
+				LaowuCarryHandler.putDownGently(player, base.below());
+			}
+			p5DuelCats[0].discard();
+			p5DuelCats[1].discard();
+			player.setGameMode(GameType.CREATIVE);
+			player.setHealth(player.getMaxHealth());
+		});
+
+		// ==================== P5-B: v1.2.5 Nests > Cats Board & Cat Nest GUI Consistency Regression ====================
+		// 4 adjacent Cat Nests (2x2) + 1 Dispatch Board + ONLY 1 unbound cat ->
+		//   1) Board shows cat on EXACTLY 1 nest and STATUS_EMPTY (dispatchable=false) on the other 3 (ZERO clones!)
+		//   2) Opening each of the 3 empty Cat Nests shows hasCandidateCat=false & empty catName!
+		//   3) Placing food in empty Nest #3 shifts the unique unbound preview to Nest #3 while Nest #1 becomes EMPTY!
+		//   4) Binding cat to Nest #1 & 2 kittens to Nest #2 leaves Nest #3/#4 cleanly EMPTY with ZERO stale candidate ghost!
+		BlockPos[] p5Nests = new BlockPos[]{
+			base.offset(0, 0, 3),
+			base.offset(1, 0, 3),
+			base.offset(0, 0, 4),
+			base.offset(1, 0, 4)
+		};
+		BlockPos p5BoardPos = base.offset(3, 1, 4);
+		final Cat[] p5LoneCat = new Cat[1];
+		final Cat[] p5Kittens = new Cat[2];
+
+		singleplayer.getServer().runCommand("difficulty peaceful");
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			for (Cat c : level.getEntitiesOfClass(Cat.class, new AABB(base).inflate(28.0))) {
+				c.discard();
+			}
+			// Backing wall for world-view screenshot of the 4-nests > cats Dispatch Board
+			for (int dy = 0; dy <= 2; dy++) {
+				level.setBlock(p5BoardPos.south().offset(0, dy - 1, 0), Blocks.SPRUCE_PLANKS.defaultBlockState(), 3);
+				level.setBlock(p5BoardPos.south().west().offset(0, dy - 1, 0), Blocks.SPRUCE_PLANKS.defaultBlockState(), 3);
+				level.setBlock(p5BoardPos.south().east().offset(0, dy - 1, 0), Blocks.SPRUCE_PLANKS.defaultBlockState(), 3);
+			}
+			for (BlockPos p : p5Nests) {
+				level.setBlock(p, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+			}
+			for (BlockPos p : p5Nests) {
+				BlockState st = level.getBlockState(p);
+				level.setBlock(p, st
+					.setValue(CatNestBlock.NORTH, level.getBlockState(p.north()).is(LaowuBlocksAndItems.CAT_NEST))
+					.setValue(CatNestBlock.SOUTH, level.getBlockState(p.south()).is(LaowuBlocksAndItems.CAT_NEST))
+					.setValue(CatNestBlock.EAST, level.getBlockState(p.east()).is(LaowuBlocksAndItems.CAT_NEST))
+					.setValue(CatNestBlock.WEST, level.getBlockState(p.west()).is(LaowuBlocksAndItems.CAT_NEST)), 3);
+			}
+			level.setBlock(p5BoardPos, LaowuBlocksAndItems.DISPATCH_BOARD.defaultBlockState()
+				.setValue(DispatchBoardBlock.FACING, Direction.NORTH), 3);
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(p5BoardPos);
+			for (BlockPos p : p5Nests) {
+				board.bindNest(p);
+			}
+
+			Cat lone = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			lone.tame(player);
+			lone.setPos(p5Nests[0].getX() + 0.3, p5Nests[0].getY(), p5Nests[0].getZ() - 0.4);
+			((LaowuCatAccess) lone).laowu$setLaowuValue(76);
+			level.addFreshEntity(lone);
+			server.getCommands().performPrefixedCommand(
+				server.createCommandSourceStack().withSuppressedOutput(),
+				"data modify entity " + lone.getStringUUID() + " variant set value \"minecraft:red\""
+			);
+			p5LoneCat[0] = lone;
+			board.refreshAndSync(level);
+
+			List<BoardNestEntry> entries = board.getCachedSummaries();
+			if (entries.size() != 4) {
+				throw new AssertionError("P5-B: Expected 4 board entries, got " + entries.size());
+			}
+			int matchedCount = 0;
+			int emptyCount = 0;
+			for (BoardNestEntry e : entries) {
+				if ("laowu.coat_name.red".equals(e.catName()) && e.dispatchable() && e.statusCode() == BoardNestEntry.STATUS_IDLE) {
+					matchedCount++;
+				} else if (e.catName().isEmpty() && !e.dispatchable() && e.statusCode() == BoardNestEntry.STATUS_EMPTY) {
+					emptyCount++;
+				}
+			}
+			if (matchedCount != 1 || emptyCount != 3) {
+				throw new AssertionError("P5-B(4 nests / 1 unbound cat): Expected 1 matched + 3 STATUS_EMPTY, got matched="
+					+ matchedCount + ", empty=" + emptyCount + ", entries=" + entries);
+			}
+			player.teleportTo(p5Nests[0].getX() + 0.5, p5Nests[0].getY(), p5Nests[0].getZ() - 1.5);
+		});
+		context.waitTicks(3);
+
+		// Open ALL 4 Cat Nests via real client right-click -> assert EXACTLY 1 nest shows hasCandidateCat=true and 3 show false!
+		final int[] guiMatchedNests = new int[]{0};
+		for (int i = 0; i < 4; i++) {
+			final BlockPos np = p5Nests[i];
+			context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+				new BlockHitResult(Vec3.atCenterOf(np), Direction.UP, np, false)));
+			context.waitForScreen(CatNestScreen.class);
+			context.waitTicks(2);
+			Boolean hasCand = context.computeOnClient(mc -> {
+				CatNestMenu m = (CatNestMenu) mc.player.containerMenu;
+				if (m.syncData().hasCandidateCat()) {
+					if (!"laowu.coat_name.red".equals(m.syncData().catName())) {
+						throw new AssertionError("P5-B: Unexpected catName in nest GUI: " + m.syncData().catName());
+					}
+					return true;
+				}
+				if (!m.syncData().catName().isEmpty()) {
+					throw new AssertionError("P5-B: Empty nest GUI leaked catName=" + m.syncData().catName());
+				}
+				return false;
+			});
+			if (Boolean.TRUE.equals(hasCand)) {
+				guiMatchedNests[0]++;
+			}
+			context.runOnClient(mc -> mc.player.closeContainer());
+			context.waitTicks(2);
+		}
+		if (guiMatchedNests[0] != 1) {
+			throw new AssertionError("P5-B: Opening 4 nests with 1 unbound cat must show cat in EXACTLY 1 nest GUI, got " + guiMatchedNests[0]);
+		}
+
+		// Step 2: Put food ONLY into Nest[2] (previously empty!) -> Nest[2] must uniquely claim the unbound cat!
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			CatNestBlockEntity n2 = (CatNestBlockEntity) level.getBlockEntity(p5Nests[2]);
+			n2.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.COOKED_SALMON, 2));
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(p5BoardPos);
+			board.refreshAndSync(level);
+			List<BoardNestEntry> entries = board.getCachedSummaries();
+			if (!"laowu.coat_name.red".equals(entries.get(2).catName()) || !entries.get(2).dispatchable()) {
+				throw new AssertionError("P5-B: Fed Nest[2] should uniquely claim lone unbound cat! entries=" + entries);
+			}
+			for (int idx : new int[]{0, 1, 3}) {
+				if (!entries.get(idx).catName().isEmpty() || entries.get(idx).statusCode() != BoardNestEntry.STATUS_EMPTY
+					|| entries.get(idx).dispatchable()) {
+					throw new AssertionError("P5-B: Non-fed Nest[" + idx + "] must stay STATUS_EMPTY! entry=" + entries.get(idx));
+				}
+			}
+		});
+		// Open Nest[2] briefly so Nest[2] caches candidateCatName, then bind lone cat to Nest[0] & 2 kittens to Nest[1]!
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(p5Nests[2]), Direction.UP, p5Nests[2], false)));
+		context.waitForScreen(CatNestScreen.class);
+		context.waitTicks(2);
+		context.runOnClient(mc -> mc.player.closeContainer());
+		context.waitTicks(2);
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			CatNestBlockEntity n0 = (CatNestBlockEntity) level.getBlockEntity(p5Nests[0]);
+			CatNestBlockEntity n1 = (CatNestBlockEntity) level.getBlockEntity(p5Nests[1]);
+			CatNestBlockEntity n2 = (CatNestBlockEntity) level.getBlockEntity(p5Nests[2]);
+			n0.bindCat(p5LoneCat[0]);
+			for (int k = 0; k < 2; k++) {
+				Cat kit = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+				kit.setAge(-24000);
+				kit.tame(player);
+				kit.setPos(p5Nests[1].getX() + 0.5, p5Nests[1].getY() + 0.21, p5Nests[1].getZ() + 0.5);
+				level.addFreshEntity(kit);
+				n1.bindCat(kit);
+				p5Kittens[k] = kit;
+			}
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(p5BoardPos);
+			board.refreshAndSync(level);
+			List<BoardNestEntry> entries = board.getCachedSummaries();
+			// Nest[0]: bound adult; Nest[1]: 2-kitten nursery (dispatchable=false); Nest[2] & Nest[3]: cleanly EMPTY (NO ghost cat!)
+			if (!entries.get(0).boundCat() || !"laowu.coat_name.red".equals(entries.get(0).catName()) || !entries.get(0).dispatchable()) {
+				throw new AssertionError("P5-B: Bound adult Nest[0] mismatch: " + entries.get(0));
+			}
+			if (!entries.get(1).boundCat() || entries.get(1).boundKittenCount() != 2 || entries.get(1).dispatchable()
+				|| (entries.get(1).statusCode() != BoardNestEntry.STATUS_KITTEN_NURSERY
+					&& entries.get(1).statusCode() != BoardNestEntry.STATUS_RESTING)) {
+				throw new AssertionError("P5-B: 2-kitten nursery Nest[1] mismatch: " + entries.get(1));
+			}
+			for (int idx : new int[]{2, 3}) {
+				BoardNestEntry e = entries.get(idx);
+				if (!e.catName().isEmpty() || e.statusCode() != BoardNestEntry.STATUS_EMPTY || e.dispatchable()) {
+					throw new AssertionError("P5-B: Stale ghost cat leaked on empty Nest[" + idx + "]! entry=" + e);
+				}
+			}
+			// Remote dispatch on empty fed Nest[2] MUST refuse without consuming its 2 cooked_salmon!
+			if (board.remoteDispatch(player, p5Nests[2], ExpeditionTerrain.LOWLAND.id())
+				|| n2.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 2) {
+				throw new AssertionError("P5-B: Empty Nest[2] illegally dispatched or consumed food!");
+			}
+
+			// Position player in front of the world board for visual audit screenshot!
+			player.teleportTo(p5BoardPos.getX() + 0.5, base.getY(), p5BoardPos.getZ() - 1.25);
+			player.setYRot(0.0F);
+			player.setXRot(5.0F);
+		});
+		context.waitTicks(12);
+		context.takeScreenshot(TestScreenshotOptions.of("10_board_nests_gt_cats_world").withSize(1280, 720));
+
+		// Also verify opening previously-cached empty Nest[2] GUI AND kitten nursery Nest[1] GUI + Board GUI screenshot!
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(p5BoardPos), Direction.NORTH, p5BoardPos, false)));
+		context.waitForScreen(DispatchBoardScreen.class);
+		context.waitTicks(4);
+		context.takeScreenshot(TestScreenshotOptions.of("11_board_nests_gt_cats_gui").withSize(1280, 720));
+		context.runOnClient(mc -> mc.player.closeContainer());
+		context.waitTicks(2);
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			player.teleportTo(p5Nests[1].getX() + 0.5, p5Nests[1].getY(), p5Nests[1].getZ() - 1.5);
+		});
+		context.waitTicks(2);
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(p5Nests[2]), Direction.UP, p5Nests[2], false)));
+		context.waitForScreen(CatNestScreen.class);
+		context.waitTicks(2);
+		context.runOnClient(mc -> {
+			CatNestMenu m = (CatNestMenu) mc.player.containerMenu;
+			if (m.syncData().hasCandidateCat() || !m.syncData().catName().isEmpty()) {
+				throw new AssertionError("P5-B: Empty Nest[2] GUI showed stale ghost cat after cat bound to Nest[0]! " + m.syncData());
+			}
+			mc.player.closeContainer();
+		});
+		context.waitTicks(2);
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(p5Nests[1]), Direction.UP, p5Nests[1], false)));
+		context.waitForScreen(CatNestScreen.class);
+		context.waitTicks(2);
+		context.runOnClient(mc -> {
+			CatNestMenu m = (CatNestMenu) mc.player.containerMenu;
+			if (m.syncData().hasCandidateCat() || m.syncData().boundKittenCount() != 2) {
+				throw new AssertionError("P5-B: Kitten nursery Nest[1] GUI sync wrong! " + m.syncData());
+			}
+			mc.player.closeContainer();
+		});
+		context.waitTicks(2);
+
+		// Clean up P5-B stage completely
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			if (p5LoneCat[0] != null && p5LoneCat[0].isAlive()) p5LoneCat[0].discard();
+			for (Cat k : p5Kittens) {
+				if (k != null && k.isAlive()) k.discard();
+			}
+			for (BlockPos p : p5Nests) {
+				level.setBlock(p, Blocks.AIR.defaultBlockState(), 3);
+			}
+			level.setBlock(p5BoardPos, Blocks.AIR.defaultBlockState(), 3);
+			for (int dy = 0; dy <= 2; dy++) {
+				level.setBlock(p5BoardPos.south().offset(0, dy - 1, 0), Blocks.AIR.defaultBlockState(), 3);
+				level.setBlock(p5BoardPos.south().west().offset(0, dy - 1, 0), Blocks.AIR.defaultBlockState(), 3);
+				level.setBlock(p5BoardPos.south().east().offset(0, dy - 1, 0), Blocks.AIR.defaultBlockState(), 3);
 			}
 		});
 		context.waitTicks(2);

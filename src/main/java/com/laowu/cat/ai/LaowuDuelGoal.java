@@ -64,7 +64,8 @@ public final class LaowuDuelGoal extends Goal {
 		if (cat.isBaby() || cat.isOrderedToSit() || cat.isSleeping() || cat.isPassenger() || access.laowu$isCarried() || access.laowu$isDeparting()) {
 			return false;
 		}
-		if (access.laowu$getRetreatTicks() > 0 || access.laowu$getActionState() == LaowuActionState.CONFUSED) {
+		if (access.laowu$getRetreatTicks() > 0 || access.laowu$isChasing()
+			|| access.laowu$getActionState() == LaowuActionState.CONFUSED) {
 			return false;
 		}
 		if (access.laowu$isBusyInLockedFight() && !access.laowu$isInDuel()) {
@@ -137,6 +138,9 @@ public final class LaowuDuelGoal extends Goal {
 
 	@Override
 	public void tick() {
+		if (!access.laowu$isInDuel()) {
+			return;
+		}
 		Cat opponent = resolveOpponent();
 		if (opponent == null || !opponent.isAlive()) {
 			access.laowu$endCatDuel(true);
@@ -154,9 +158,7 @@ public final class LaowuDuelGoal extends Goal {
 		if (standoff > 0) {
 			LaowuCombatEvaluator.Assessment preEval = evaluateAgainst(cat, opponent, true);
 			if (preEval.mustYieldDuel()) {
-				access.laowu$endCatDuel(false);
-				((LaowuCatAccess) opponent).laowu$endCatDuel(true);
-				access.laowu$triggerRetreat(opponent, 70);
+				concludeDuelWithRetreatAndChase(cat, opponent);
 				return;
 			}
 			access.laowu$setStandoffTicks(standoff - 1);
@@ -185,9 +187,7 @@ public final class LaowuDuelGoal extends Goal {
 		// ==================== PHASE 3: Multi-Round Paced Cat-Fight ====================
 		LaowuCombatEvaluator.Assessment eval = evaluateAgainst(cat, opponent, true);
 		if (eval.mustYieldDuel() || eval.decision() == LaowuCombatEvaluator.TacticalDecision.RETREAT) {
-			access.laowu$endCatDuel(false);
-			((LaowuCatAccess) opponent).laowu$endCatDuel(true);
-			access.laowu$triggerRetreat(opponent, 70);
+			concludeDuelWithRetreatAndChase(cat, opponent);
 			return;
 		}
 
@@ -465,10 +465,26 @@ public final class LaowuDuelGoal extends Goal {
 		// Check immediately if opponent reached the safe yield line or must retreat!
 		LaowuCombatEvaluator.Assessment oppEval = evaluateAgainst(opponent, cat, true);
 		if (oppEval.mustYieldDuel() || oppEval.decision() == LaowuCombatEvaluator.TacticalDecision.RETREAT) {
-			((LaowuCatAccess) opponent).laowu$endCatDuel(false);
-			((LaowuCatAccess) opponent).laowu$triggerRetreat(cat, 70);
-			access.laowu$endCatDuel(true);
+			concludeDuelWithRetreatAndChase(opponent, cat);
 		}
+	}
+
+	/**
+	 * Concludes a Cat Duel when {@code loser} yields/flees from {@code winner}:
+	 * ends both duel states, launches {@code loser}'s tucked-tail retreat, AND launches
+	 * {@code winner}'s active non-lethal pursuit ("乘胜追击") — longer & fiercer in player-thrown forced duels!
+	 */
+	public static void concludeDuelWithRetreatAndChase(Cat loser, Cat winner) {
+		LaowuCatAccess loserAcc = (LaowuCatAccess) loser;
+		LaowuCatAccess winnerAcc = (LaowuCatAccess) winner;
+		boolean wasForced = loserAcc.laowu$isSingleThreadLocked() || winnerAcc.laowu$isSingleThreadLocked();
+		int retreatTicks = wasForced ? 85 : 70;
+		int chaseTicks = wasForced ? 85 : 55;
+
+		loserAcc.laowu$endCatDuel(false);
+		loserAcc.laowu$triggerRetreat(winner, retreatTicks);
+		winnerAcc.laowu$endCatDuel(true);
+		winnerAcc.laowu$startDuelChase(loser, chaseTicks, wasForced);
 	}
 
 	/**

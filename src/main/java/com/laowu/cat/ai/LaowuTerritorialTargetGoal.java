@@ -48,7 +48,7 @@ public final class LaowuTerritorialTargetGoal extends NearestAttackableTargetGoa
 	@Override
 	public boolean canUse() {
 		if (cat.isBaby() || cat.isPassenger() || access.laowu$isCarried() || cat.isOrderedToSit() || cat.isSleeping()
-			|| access.laowu$isDeparting() || access.laowu$isInDuel()
+			|| access.laowu$isDeparting() || access.laowu$isInDuel() || access.laowu$isChasing()
 			|| access.laowu$isBusyInLockedFight() || access.laowu$isSingleThreadLocked()) {
 			return false;
 		}

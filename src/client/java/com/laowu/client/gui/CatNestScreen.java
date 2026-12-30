@@ -192,6 +192,11 @@ public final class CatNestScreen extends AbstractContainerScreen<CatNestMenu> {
 			if (!fitVibe.isEmpty()) {
 				graphics.text(this.font, fitVibe, 134 - vw, 27, 0xFF9C4620, false);
 			}
+		} else if (data.boundKittenCount() > 0) {
+			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.kitten_nursery_header", data.boundKittenCount()).getString(), 122), 12, 27, 0xFF8C3B7E, false);
+		} else if (data.hasBoundAdult() && !data.catName().isEmpty()) {
+			String boundName = LaowuCatNames.resolveDisplayString(data.catName());
+			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.bound_away_header", boundName).getString(), 122), 12, 27, 0xFF8C5220, false);
 		} else {
 			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.no_cat_short").getString(), 122), 12, 27, 0xFF8C3A32, false);
 		}
@@ -206,6 +211,12 @@ public final class CatNestScreen extends AbstractContainerScreen<CatNestMenu> {
 				String timeStr = String.format("%d:%02d", sec / 60, sec % 60);
 				graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.status.away", timeStr).getString(), 116), 14, 40, 0xFFFFF8E8, true);
 			}
+		} else if (data.boundKittenCount() > 0) {
+			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.status.kitten_nursery").getString(), 122), 12, 38, 0xFF7B4874, false);
+		} else if (data.hasBoundAdult() && !data.hasCandidateCat()) {
+			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.status.bound_unavailable").getString(), 122), 12, 38, 0xFF7A5636, false);
+		} else if (!data.hasCandidateCat()) {
+			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.status.empty_nest").getString(), 122), 12, 38, 0xFF6B5D50, false);
 		} else {
 			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.status.ready").getString(), 122), 12, 38, 0xFF5A4A3A, false);
 		}

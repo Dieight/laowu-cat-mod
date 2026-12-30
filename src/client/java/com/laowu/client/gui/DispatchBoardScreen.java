@@ -164,9 +164,7 @@ public final class DispatchBoardScreen extends AbstractContainerScreen<DispatchB
 			Button btn = this.listButtons.get(i);
 			if (idx < entries.size()) {
 				BoardNestEntry e = entries.get(idx);
-				String nm = e.catName().isEmpty()
-					? Component.translatable("laowu.board.unnamed_nest").getString()
-					: LaowuCatNames.resolveDisplayString(e.catName());
+				String nm = displayEntryName(e);
 				btn.setVisible(true);
 				btn.active = true;
 				btn.setMessage(Component.literal(trim(nm + " · " + shortStatus(e), 94)));
@@ -194,7 +192,7 @@ public final class DispatchBoardScreen extends AbstractContainerScreen<DispatchB
 				this.dispatchOrRecallBtn.active = usable;
 			} else {
 				this.dispatchOrRecallBtn.setMessage(Component.translatable("laowu.nest.btn.dispatch"));
-				this.dispatchOrRecallBtn.active = usable && sel.foodValid();
+				this.dispatchOrRecallBtn.active = usable && sel.foodValid() && sel.dispatchable();
 			}
 		}
 	}
@@ -272,9 +270,7 @@ public final class DispatchBoardScreen extends AbstractContainerScreen<DispatchB
 			return;
 		}
 
-		String name = sel.catName().isEmpty()
-			? Component.translatable("laowu.board.unnamed_nest").getString()
-			: LaowuCatNames.resolveDisplayString(sel.catName());
+		String name = displayEntryName(sel);
 		String vibe = sel.temperamentKey().isEmpty() ? "" : Component.translatable(sel.temperamentKey()).getString();
 		int vw = this.font.width(vibe);
 		graphics.text(this.font, trim(name, Math.max(40, 124 - vw - 4)), 120, 31, 0xFF3A281A, false);
@@ -301,14 +297,40 @@ public final class DispatchBoardScreen extends AbstractContainerScreen<DispatchB
 		graphics.text(this.font, trim(counts, 126), 120, 71, 0xFF4F3E30, false);
 
 		// Binding status
-		String bindNote = Component.translatable(sel.boundCat() ? "laowu.board.bound_yes" : "laowu.board.bound_no").getString();
-		graphics.text(this.font, trim(bindNote, 126), 120, 82, sel.boundCat() ? 0xFF2D6E34 : 0xFF826A54, false);
+		String bindNote;
+		int bindColor;
+		if (sel.boundKittenCount() > 0) {
+			bindNote = Component.translatable("laowu.board.bound_kittens", sel.boundKittenCount()).getString();
+			bindColor = 0xFF8C3B7E;
+		} else if (sel.boundCat()) {
+			bindNote = Component.translatable(sel.dispatchable() || sel.isExpeditionBusy()
+				? "laowu.board.bound_yes"
+				: "laowu.board.bound_far").getString();
+			bindColor = sel.dispatchable() || sel.isExpeditionBusy() ? 0xFF2D6E34 : 0xFF9C5E1A;
+		} else if (sel.dispatchable()) {
+			bindNote = Component.translatable("laowu.board.bound_no").getString();
+			bindColor = 0xFF826A54;
+		} else {
+			bindNote = Component.translatable("laowu.board.empty_nest_note").getString();
+			bindColor = 0xFF7D746B;
+		}
+		graphics.text(this.font, trim(bindNote, 126), 120, 82, bindColor, false);
 
 		// Latest diary snippet at bottom of right card
 		String diary = sel.lastDiarySummary().isEmpty()
 			? Component.translatable("laowu.board.no_diary").getString()
 			: sel.lastDiarySummary();
 		graphics.text(this.font, trim(diary, 126), 120, 178, 0xFF5A4838, false);
+	}
+
+	private static String displayEntryName(BoardNestEntry e) {
+		if (!e.catName().isEmpty()) {
+			return LaowuCatNames.resolveDisplayString(e.catName());
+		}
+		if (e.boundKittenCount() > 0) {
+			return Component.translatable("laowu.board.kitten_nest_name", e.boundKittenCount()).getString();
+		}
+		return Component.translatable("laowu.board.unnamed_nest").getString();
 	}
 
 	private static String shortStatus(BoardNestEntry e) {
@@ -320,6 +342,8 @@ public final class DispatchBoardScreen extends AbstractContainerScreen<DispatchB
 			case BoardNestEntry.STATUS_DUELING -> Component.translatable("laowu.board.st.dueling").getString();
 			case BoardNestEntry.STATUS_UNLOADED -> Component.translatable("laowu.board.st.unloaded").getString();
 			case BoardNestEntry.STATUS_MISSING -> Component.translatable("laowu.board.st.missing").getString();
+			case BoardNestEntry.STATUS_EMPTY -> Component.translatable("laowu.board.st.empty").getString();
+			case BoardNestEntry.STATUS_KITTEN_NURSERY -> Component.translatable("laowu.board.st.kittens").getString();
 			default -> Component.translatable("laowu.board.st.idle").getString();
 		};
 	}

@@ -80,6 +80,19 @@ public interface LaowuCatAccess {
 
 	int laowu$getRetreatTicks();
 
+	// === v1.2.5: Post-duel & Forced-duel Triumphant Chase ("一方逃跑另一方追击") ===
+
+	@Nullable
+	UUID laowu$getChaseTargetUuid();
+
+	int laowu$getChaseTicks();
+
+	boolean laowu$isChasing();
+
+	void laowu$startDuelChase(Cat fleeingTarget, int durationTicks, boolean forcedDuel);
+
+	void laowu$cancelChase();
+
 	void laowu$playChewGum(@Nullable LivingEntity focus);
 
 	int laowu$getRestDesireTicks();

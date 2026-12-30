@@ -8,6 +8,7 @@ import com.laowu.cat.LaowuCatAccess;
 import com.laowu.cat.LaowuCatNames;
 import com.laowu.cat.LaowuCombatEvaluator;
 import com.laowu.cat.LaowuTemperament;
+import com.laowu.cat.ai.LaowuChaseGoal;
 import com.laowu.cat.ai.LaowuCombatGoal;
 import com.laowu.cat.ai.LaowuConfusedGoal;
 import com.laowu.cat.ai.LaowuDepartGoal;
@@ -118,6 +119,13 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	@Unique
 	private int laowu$retreatTicks;
 	@Unique
+	@Nullable
+	private UUID laowu$chaseTargetUuid;
+	@Unique
+	private int laowu$chaseTicks;
+	@Unique
+	private boolean laowu$chaseForced;
+	@Unique
 	private int laowu$restDesireTicks;
 	@Unique
 	private boolean laowu$restingInNest;
@@ -183,6 +191,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		this.goalSelector.addGoal(2, new LaowuRetreatGoal(self));
 		this.goalSelector.addGoal(3, new LaowuConfusedGoal(self));
 		this.goalSelector.addGoal(3, new LaowuDuelGoal(self));
+		this.goalSelector.addGoal(3, new LaowuChaseGoal(self));
 		this.goalSelector.addGoal(4, new LaowuCombatGoal(self));
 		// Priority 4 (added after vanilla CatTemptGoal at 4, ahead of CatLieOnBedGoal at 5 and FollowOwnerGoal at 6):
 		// Fish tempting still calls cats out, while nighttime bound-nest resting won't tug-of-war with bed/follow AI!
@@ -192,7 +201,8 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		this.targetSelector.addGoal(1, new OwnerHurtByTargetGoal(self) {
 			@Override
 			public boolean canUse() {
-				if (CatMixin.this.laowu$isInDuel() || CatMixin.this.laowu$getRetreatTicks() > 0
+				if (CatMixin.this.laowu$isInDuel() || CatMixin.this.laowu$isChasing()
+					|| CatMixin.this.laowu$getRetreatTicks() > 0
 					|| CatMixin.this.laowu$isDeparting() || CatMixin.this.laowu$singleThreadLocked) {
 					return false;
 				}
@@ -206,7 +216,8 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		this.targetSelector.addGoal(2, new OwnerHurtTargetGoal(self) {
 			@Override
 			public boolean canUse() {
-				if (CatMixin.this.laowu$isInDuel() || CatMixin.this.laowu$getRetreatTicks() > 0
+				if (CatMixin.this.laowu$isInDuel() || CatMixin.this.laowu$isChasing()
+					|| CatMixin.this.laowu$getRetreatTicks() > 0
 					|| CatMixin.this.laowu$isDeparting() || CatMixin.this.laowu$singleThreadLocked) {
 					return false;
 				}
@@ -220,7 +231,8 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		this.targetSelector.addGoal(3, new HurtByTargetGoal(self) {
 			@Override
 			public boolean canUse() {
-				if (CatMixin.this.laowu$isInDuel() || CatMixin.this.laowu$getRetreatTicks() > 0
+				if (CatMixin.this.laowu$isInDuel() || CatMixin.this.laowu$isChasing()
+					|| CatMixin.this.laowu$getRetreatTicks() > 0
 					|| CatMixin.this.laowu$isDeparting() || CatMixin.this.laowu$singleThreadLocked
 					|| CatMixin.this.laowu$getActionState() == LaowuActionState.CONFUSED) {
 					return false;
@@ -380,6 +392,20 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 					this.laowu$retreatThreat = null;
 				}
 			}
+			if (this.laowu$chaseTicks > 0) {
+				if (this.isOrderedToSit() || this.laowu$isCarried() || this.laowu$isDeparting() || this.laowu$isInDuel()) {
+					this.laowu$cancelChase();
+				} else {
+					this.laowu$chaseTicks--;
+					if (this.laowu$chaseForced) {
+						this.laowu$grudgePlayerUuid = null;
+						this.laowu$grudgeTicks = 0;
+					}
+					if (this.laowu$chaseTicks == 0) {
+						this.laowu$cancelChase();
+					}
+				}
+			}
 			if (this.laowu$duelTicksRemaining > 0) {
 				this.laowu$duelTicksRemaining--;
 				if (this.laowu$duelTicksRemaining == 0) {
@@ -507,7 +533,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 			if (this.getLastHurtByMob() instanceof Cat) {
 				this.setLastHurtByMob(null);
 			}
-			if ((this.laowu$isInDuel() || this.laowu$getRetreatTicks() > 0) && this.getTarget() != null) {
+			if ((this.laowu$isInDuel() || this.laowu$isChasing() || this.laowu$getRetreatTicks() > 0) && this.getTarget() != null) {
 				this.setTarget(null);
 			}
 
@@ -913,6 +939,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 			return;
 		}
 		laowu$cancelPendingEarthSlam();
+		this.laowu$cancelChase();
 		this.laowu$endCatDuel(false);
 		this.laowu$setRestingInNest(false);
 		this.laowu$setBoundNestPos(nestPos);
@@ -1131,9 +1158,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 				LaowuCombatEvaluator.Assessment oppEval = LaowuDuelGoal.evaluateAgainst(opponent, self, true);
 				if (oppEval.mustYieldDuel() || oppEval.decision() == LaowuCombatEvaluator.TacticalDecision.RETREAT) {
-					((LaowuCatAccess) opponent).laowu$endCatDuel(false);
-					((LaowuCatAccess) opponent).laowu$triggerRetreat(self, 70);
-					this.laowu$endCatDuel(true);
+					LaowuDuelGoal.concludeDuelWithRetreatAndChase(opponent, self);
 				}
 			}
 		} else {
@@ -1224,6 +1249,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 			return;
 		}
 		laowu$cancelPendingEarthSlam();
+		this.laowu$cancelChase();
 		this.setTarget(null);
 		this.setLastHurtByMob(null);
 		this.laowu$retreatTicks = 0;
@@ -1246,7 +1272,9 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	@Override
 	public void laowu$endCatDuel(boolean won) {
 		boolean wasDueling = this.laowu$duelOpponentUuid != null;
-		laowu$cancelPendingEarthSlam();
+		if (wasDueling || this.laowu$earthSlamInDuel) {
+			laowu$cancelPendingEarthSlam();
+		}
 		this.laowu$duelOpponentUuid = null;
 		this.laowu$duelTicksRemaining = 0;
 		this.laowu$standoffTicks = 0;
@@ -1274,6 +1302,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		if (this.laowu$isBusyInLockedFight()) {
 			return;
 		}
+		this.laowu$cancelChase();
 		this.laowu$endCatDuel(false);
 		this.setTarget(null);
 		this.laowu$restingInNest = false;
@@ -1294,6 +1323,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 	@Override
 	public void laowu$triggerRetreat(@Nullable LivingEntity threat, int durationTicks) {
+		this.laowu$cancelChase();
 		this.laowu$endCatDuel(false);
 		this.setTarget(null);
 		this.setLastHurtByMob(null);
@@ -1316,6 +1346,47 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	@Override
 	public int laowu$getRetreatTicks() {
 		return this.laowu$retreatTicks;
+	}
+
+	@Override
+	public @Nullable UUID laowu$getChaseTargetUuid() {
+		return this.laowu$chaseTargetUuid;
+	}
+
+	@Override
+	public int laowu$getChaseTicks() {
+		return this.laowu$chaseTicks;
+	}
+
+	@Override
+	public boolean laowu$isChasing() {
+		return this.laowu$chaseTargetUuid != null && this.laowu$chaseTicks > 0;
+	}
+
+	@Override
+	public void laowu$startDuelChase(Cat fleeingTarget, int durationTicks, boolean forcedDuel) {
+		if (fleeingTarget == (Object) this || !fleeingTarget.isAlive() || this.isBaby()
+			|| this.isOrderedToSit() || this.isPassenger() || this.laowu$isCarried() || this.laowu$isDeparting()
+			|| this.getHealth() <= this.getMaxHealth() * 0.35F) {
+			return;
+		}
+		this.setTarget(null);
+		this.setLastHurtByMob(null);
+		this.laowu$restingInNest = false;
+		this.laowu$chaseTargetUuid = fleeingTarget.getUUID();
+		this.laowu$chaseTicks = Math.max(20, durationTicks);
+		this.laowu$chaseForced = forcedDuel;
+		if (forcedDuel) {
+			this.laowu$grudgePlayerUuid = null;
+			this.laowu$grudgeTicks = 0;
+		}
+	}
+
+	@Override
+	public void laowu$cancelChase() {
+		this.laowu$chaseTargetUuid = null;
+		this.laowu$chaseTicks = 0;
+		this.laowu$chaseForced = false;
 	}
 
 	@Override
@@ -1427,6 +1498,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		this.entityData.set(LAOWU_CARRIER_ID, entityId);
 		if (entityId >= 0) {
 			laowu$cancelPendingEarthSlam();
+			this.laowu$cancelChase();
 			// Record whether THIS mod disabled gravity so we never clobber a legitimate vanilla NoGravity cat!
 			if (!this.laowu$gravityDisabledByCarry && !this.isNoGravity()) {
 				this.setNoGravity(true);

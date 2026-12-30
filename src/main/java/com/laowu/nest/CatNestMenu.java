@@ -25,6 +25,8 @@ public final class CatNestMenu extends AbstractContainerMenu {
 	private final ContainerData syncNumbers;
 	private CatNestSyncData syncData;
 	private CatNestSyncData lastBroadcastSyncData;
+	private int candidateRefreshTicker;
+	private boolean lastHadValidFood;
 
 	// Client constructor (invoked via ExtendedMenuType)
 	public CatNestMenu(int syncId, Inventory playerInv, CatNestSyncData openData) {
@@ -198,9 +200,17 @@ public final class CatNestMenu extends AbstractContainerMenu {
 	public void broadcastChanges() {
 		super.broadcastChanges();
 		if (this.viewer instanceof ServerPlayer sp && this.container instanceof CatNestBlockEntity nest) {
+			boolean hasValidFoodNow = nest.hasValidFood();
+			if (hasValidFoodNow != this.lastHadValidFood || ++this.candidateRefreshTicker >= 5) {
+				this.lastHadValidFood = hasValidFoodNow;
+				this.candidateRefreshTicker = 0;
+				nest.refreshCandidateCat(sp);
+			}
 			CatNestSyncData current = nest.createSyncData();
 			if (this.lastBroadcastSyncData == null
 				|| current.hasCandidateCat() != this.lastBroadcastSyncData.hasCandidateCat()
+				|| current.hasBoundAdult() != this.lastBroadcastSyncData.hasBoundAdult()
+				|| current.boundKittenCount() != this.lastBroadcastSyncData.boundKittenCount()
 				|| !Objects.equals(current.catName(), this.lastBroadcastSyncData.catName())
 				|| !Objects.equals(current.temperamentKey(), this.lastBroadcastSyncData.temperamentKey())
 				|| !Objects.equals(current.lastDiarySummary(), this.lastBroadcastSyncData.lastDiarySummary())) {

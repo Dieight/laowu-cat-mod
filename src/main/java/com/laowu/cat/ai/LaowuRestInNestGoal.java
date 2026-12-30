@@ -56,7 +56,8 @@ public final class LaowuRestInNestGoal extends Goal {
 		if (cat.level().getGameTime() < nextPathAttemptTick) {
 			return false;
 		}
-		if (cat.isOrderedToSit() || cat.isPassenger() || access.laowu$isCarried() || access.laowu$isDeparting() || access.laowu$isInDuel()) {
+		if (cat.isOrderedToSit() || cat.isPassenger() || access.laowu$isCarried()
+			|| access.laowu$isDeparting() || access.laowu$isInDuel() || access.laowu$isChasing()) {
 			return false;
 		}
 		if (!cat.isTame() && !cat.isBaby()) {
@@ -103,7 +104,8 @@ public final class LaowuRestInNestGoal extends Goal {
 		if (cat.level().getGameTime() < nextPathAttemptTick) {
 			return false;
 		}
-		if (cat.isOrderedToSit() || cat.isPassenger() || access.laowu$isCarried() || access.laowu$isDeparting() || access.laowu$isInDuel()) {
+		if (cat.isOrderedToSit() || cat.isPassenger() || access.laowu$isCarried()
+			|| access.laowu$isDeparting() || access.laowu$isInDuel() || access.laowu$isChasing()) {
 			return false;
 		}
 		if (!cat.isTame() && !cat.isBaby()) {

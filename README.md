@@ -1,4 +1,4 @@
-# 老吴模组 (Laowu Cat Mod) · v1.2.4
+# 老吴模组 (Laowu Cat Mod) · v1.2.5
 
 面向 **Minecraft Java 26.4.1 · Fabric** 的猫咪独立骨架动作重塑、生态差异化基米斗与联动派遣模组。
 
@@ -8,7 +8,7 @@
 - **`x.y.Z`（末位递增）**：**每次玩家试玩反馈优化出包，或每次审核退回修改后的新候选，一律递增末位 `Z`**，杜绝同号覆盖与 `mods/` 混包。
 - 完整变更沿革见 [CHANGELOG.md](CHANGELOG.md)。
 
-## v1.2.0 – v1.2.4 核心特性
+## v1.2.0 – v1.2.5 核心特性
 
 1. **成猫 + 幼猫双独立父子层级防穿模骨架（`LaowuFelineRigAnimator`）**
    - 为**成年猫（兼容 64×32 原版贴图/项圈/材质包）**与**幼猫（兼容 26.4.1 原版 32×32 小猫贴图/项圈）**均构建了真正的父子层级骨骼链（`rig → spine → torso / neck→head→(ears, jaw) / 4 肢 / tail1→tail2`）。
@@ -50,7 +50,7 @@
 ## 构建与验证
 
 ```powershell
-# 运行 JUnit 5 单元测试（15 项）并打包可安装 JAR（产出 build/libs/laowu-cat-mod-1.2.4.jar）
+# 运行 JUnit 5 单元测试（16 项）并打包可安装 JAR（产出 build/libs/laowu-cat-mod-1.2.5.jar）
 .\gradlew.bat test build --no-daemon
 
 # 运行 Minecraft 26.4.1 端到端实机渲染 ClientGameTest

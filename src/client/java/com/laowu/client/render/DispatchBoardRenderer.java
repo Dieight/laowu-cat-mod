@@ -6,6 +6,7 @@ import com.laowu.board.DispatchBoardBlockEntity;
 import com.laowu.cat.LaowuCatNames;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
+import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.renderer.SubmitNodeCollector;
@@ -99,21 +100,44 @@ public final class DispatchBoardRenderer implements BlockEntityRenderer<Dispatch
 			drawText(collector, poseStack, trim(empty1, 108), left, y + 12.0F, 0xFF6B5846, light);
 			drawText(collector, poseStack, trim(empty2, 108), left, y + 26.0F, 0xFF7D6956, light);
 		} else {
-			int visible = Math.min(5, state.entries.size());
+			// When more than 5 nests are linked, prioritize active/occupied nests ahead of empty spare nests
+			// on the 5-row world sign face so real cats are never pushed off-screen by empty Cat Nests!
+			List<BoardNestEntry> displayList = state.entries;
+			if (state.entries.size() > 5) {
+				List<BoardNestEntry> ordered = new ArrayList<>(state.entries.size());
+				for (BoardNestEntry e : state.entries) {
+					if (e.statusCode() != BoardNestEntry.STATUS_EMPTY) {
+						ordered.add(e);
+					}
+				}
+				for (BoardNestEntry e : state.entries) {
+					if (e.statusCode() == BoardNestEntry.STATUS_EMPTY) {
+						ordered.add(e);
+					}
+				}
+				displayList = ordered;
+			}
+			int visible = Math.min(5, displayList.size());
 			for (int i = 0; i < visible; i++) {
-				BoardNestEntry entry = state.entries.get(i);
+				BoardNestEntry entry = displayList.get(i);
 				// Subtle alternating parchment row stripe + colored status indicator bar
 				int rowBg = (i % 2 == 0) ? 0x26A88A66 : 0x1482684B;
 				collector.submitTextBackground(poseStack, left, y - 1.0F, right, y + 12.5F, rowBg, Font.DisplayMode.POLYGON_OFFSET, light);
 				collector.submitTextBackground(poseStack, left, y - 0.5F, left + 2.8F, y + 12.0F, entry.statusColorArgb(), Font.DisplayMode.POLYGON_OFFSET, light);
 
-				String name = entry.catName().isEmpty()
-					? Component.translatable("laowu.board.unnamed_nest").getString()
-					: LaowuCatNames.resolveDisplayString(entry.catName());
+				String name;
+				if (!entry.catName().isEmpty()) {
+					name = LaowuCatNames.resolveDisplayString(entry.catName());
+				} else if (entry.boundKittenCount() > 0) {
+					name = Component.translatable("laowu.board.kitten_nest_name", entry.boundKittenCount()).getString();
+				} else {
+					name = Component.translatable("laowu.board.unnamed_nest").getString();
+				}
 				String statusTxt = buildCompactStatus(entry);
 				int sw = this.font.width(statusTxt);
 				float nameMaxW = Math.max(30.0F, 104.0F - sw - 4.0F);
-				drawText(collector, poseStack, trim(name, (int) nameMaxW), left + 4.5F, y + 1.5F, 0xFF2E1E12, light);
+				int nameColor = entry.statusCode() == BoardNestEntry.STATUS_EMPTY ? 0xFF6B6258 : 0xFF2E1E12;
+				drawText(collector, poseStack, trim(name, (int) nameMaxW), left + 4.5F, y + 1.5F, nameColor, light);
 				drawText(collector, poseStack, statusTxt, right - sw - 1.5F, y + 1.5F, entry.statusColorArgb(), light);
 				y += 15.0F;
 			}
@@ -145,6 +169,8 @@ public final class DispatchBoardRenderer implements BlockEntityRenderer<Dispatch
 			case BoardNestEntry.STATUS_DUELING -> Component.translatable("laowu.board.st.dueling").getString();
 			case BoardNestEntry.STATUS_UNLOADED -> Component.translatable("laowu.board.st.unloaded").getString();
 			case BoardNestEntry.STATUS_MISSING -> Component.translatable("laowu.board.st.missing").getString();
+			case BoardNestEntry.STATUS_EMPTY -> Component.translatable("laowu.board.st.empty").getString();
+			case BoardNestEntry.STATUS_KITTEN_NURSERY -> Component.translatable("laowu.board.st.kittens").getString();
 			default -> Component.translatable("laowu.board.st.idle").getString();
 		};
 	}

@@ -15,10 +15,16 @@ import com.laowu.expedition.FoodBonusRegistry;
 import com.laowu.expedition.FoodEffect;
 import com.laowu.network.LaowuNetworking;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.menu.v1.ExtendedMenuProvider;
 import net.minecraft.ChatFormatting;
@@ -48,6 +54,7 @@ import net.minecraft.world.item.ItemStackTemplate;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.level.storage.ValueInput;
@@ -110,6 +117,7 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 	private UUID candidateCatUuid;
 	private String candidateCatName = "";
 	private int candidateCatLaowu = 50;
+	private int candidateCleanupTicker;
 
 	public CatNestBlockEntity(BlockPos pos, BlockState state) {
 		super(LaowuBlocksAndItems.CAT_NEST_BE, pos, state);
@@ -237,6 +245,9 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			if (nest.remainingTicks <= 0) {
 				nest.completeExpedition(serverLevel, false, serverLevel.getRandom());
 			}
+		} else if (!nest.awaitingDeparture && nest.candidateCatUuid != null && ++nest.candidateCleanupTicker >= 10) {
+			nest.candidateCleanupTicker = 0;
+			nest.validateOrClearCandidateCache(serverLevel);
 		}
 	}
 
@@ -763,8 +774,82 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		this.boundCatName = LaowuCatNames.storedName(cat);
 		this.boundCatLaowu = ((LaowuCatAccess) cat).laowu$getLaowuValue();
 		rememberCandidateCat(cat);
+		// Clear stale candidate cache on any neighboring unbound nests that were previewing this cat!
+		if (this.level instanceof ServerLevel serverLevel) {
+			int baseCx = this.worldPosition.getX() >> 4;
+			int baseCz = this.worldPosition.getZ() >> 4;
+			for (int cx = baseCx - 2; cx <= baseCx + 2; cx++) {
+				for (int cz = baseCz - 2; cz <= baseCz + 2; cz++) {
+					LevelChunk chunk = serverLevel.getChunkSource().getChunkNow(cx, cz);
+					if (chunk == null) continue;
+					for (BlockEntity be : chunk.getBlockEntities().values()) {
+						if (be instanceof CatNestBlockEntity other && other != this) {
+							other.clearStaleCandidate(newUuid);
+						}
+					}
+				}
+			}
+		}
 		setChanged();
 		return true;
+	}
+
+	private void clearStaleCandidate(UUID claimedCatUuid) {
+		if (claimedCatUuid.equals(this.candidateCatUuid) && !claimedCatUuid.equals(this.boundCatUuid)) {
+			this.candidateCatUuid = null;
+			this.candidateCatName = "";
+		}
+	}
+
+	public boolean isUnboundIdleAdultNest() {
+		return this.boundCatUuid == null && this.boundKittenUuids.isEmpty()
+			&& !this.expeditionActive && !this.awaitingDeparture;
+	}
+
+	public boolean hasValidFood() {
+		return FoodBonusRegistry.isAcceptedExpeditionFood(this.items.get(SLOT_FOOD));
+	}
+
+	private void validateOrClearCandidateCache(ServerLevel serverLevel) {
+		if (this.candidateCatUuid == null) {
+			return;
+		}
+		if (!this.boundKittenUuids.isEmpty()) {
+			this.candidateCatUuid = null;
+			this.candidateCatName = "";
+			return;
+		}
+		if (this.boundCatUuid != null && !this.boundCatUuid.equals(this.candidateCatUuid)) {
+			this.candidateCatUuid = null;
+			this.candidateCatName = "";
+			return;
+		}
+		Entity e = serverLevel.getEntity(this.candidateCatUuid);
+		if (!(e instanceof Cat c) || !isDispatchableAdultCat(c, null)) {
+			this.candidateCatUuid = null;
+			this.candidateCatName = "";
+			return;
+		}
+		BlockPos claim = ((LaowuCatAccess) c).laowu$getBoundNestPos();
+		if (claim != null && !this.worldPosition.equals(claim)) {
+			this.candidateCatUuid = null;
+			this.candidateCatName = "";
+			return;
+		}
+		double maxDistSqr = this.boundCatUuid != null ? 256.0 : 144.0;
+		if (this.worldPosition.distToCenterSqr(c.position()) > maxDistSqr) {
+			this.candidateCatUuid = null;
+			this.candidateCatName = "";
+			return;
+		}
+		if (this.boundCatUuid == null) {
+			Player ownerFilter = c.getOwner() instanceof Player p ? p : null;
+			Cat matched = matchUnboundNestsToCats(serverLevel, List.of(this), ownerFilter).get(this.worldPosition);
+			if (matched == null || !matched.getUUID().equals(this.candidateCatUuid)) {
+				this.candidateCatUuid = null;
+				this.candidateCatName = "";
+			}
+		}
 	}
 
 	private void removeKittenRecordOnly(UUID kittenUuid) {
@@ -858,6 +943,18 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 	}
 
 	public BoardNestEntry createBoardEntry(ServerLevel serverLevel) {
+		Cat matchedUnbound = isUnboundIdleAdultNest()
+			? matchUnboundNestsToCats(serverLevel, List.of(this), null).get(this.worldPosition)
+			: null;
+		return createBoardEntry(serverLevel, matchedUnbound);
+	}
+
+	/**
+	 * Builds a live board summary for this nest using a globally deduplicated 1-to-1 unbound cat match
+	 * so that when Cat Nests outnumber cats, extra empty nests cleanly display as empty rather than
+	 * cloning a single cat across multiple entries (and never leak stale cached candidate names!).
+	 */
+	public BoardNestEntry createBoardEntry(ServerLevel serverLevel, @Nullable Cat preMatchedUnboundCat) {
 		int lootSlots = 0;
 		for (int i = LOOT_START; i < TOTAL_SLOTS; i++) {
 			if (!this.items.get(i).isEmpty()) {
@@ -868,89 +965,217 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		boolean foodOk = FoodBonusRegistry.isAcceptedExpeditionFood(food);
 		int foodCount = food.isEmpty() ? 0 : food.getCount();
 
-		Cat liveCat = null;
+		// 1) Active expedition / departing
+		if (this.expeditionActive || this.awaitingDeparture) {
+			String name = this.activeCatName == null ? "" : this.activeCatName;
+			String tempKey = !name.isEmpty() ? LaowuTemperament.tier(this.activeCatLaowuValue).translationKey() : "";
+			int status = this.awaitingDeparture ? BoardNestEntry.STATUS_DEPARTING : BoardNestEntry.STATUS_AWAY;
+			return new BoardNestEntry(
+				this.worldPosition, name, tempKey, status, this.selectedTerrainId,
+				this.remainingTicks, this.totalTicks, lootSlots, this.pendingLoot.size(),
+				foodCount, foodOk, 0.0F, 0.0F, this.boundCatUuid != null,
+				this.lastDiarySummary == null ? "" : this.lastDiarySummary, false, 0
+			);
+		}
+
+		// 2) Kitten nursery nest (1..4 baby kittens sharing this nest — never dispatches adult expeditions!)
+		if (!this.boundKittenUuids.isEmpty()) {
+			int kitCount = this.boundKittenUuids.size();
+			Cat firstLive = null;
+			boolean anyResting = false;
+			float hp = 0.0F;
+			float maxHp = 0.0F;
+			for (UUID kid : this.boundKittenUuids) {
+				Entity e = serverLevel.getEntity(kid);
+				if (e instanceof Cat k && k.isAlive()) {
+					if (firstLive == null) {
+						firstLive = k;
+						hp = k.getHealth();
+						maxHp = k.getMaxHealth();
+					} else if (k.getHealth() < hp) {
+						hp = k.getHealth();
+						maxHp = k.getMaxHealth();
+					}
+					if (((LaowuCatAccess) k).laowu$isRestingInNest()) {
+						anyResting = true;
+					}
+				}
+			}
+			String name = (kitCount == 1 && firstLive != null) ? LaowuCatNames.storedName(firstLive) : "";
+			String tempKey = (kitCount == 1 && firstLive != null)
+				? LaowuTemperament.tier(((LaowuCatAccess) firstLive).laowu$getLaowuValue()).translationKey()
+				: "";
+			int status = anyResting
+				? BoardNestEntry.STATUS_RESTING
+				: (hasLootWaiting() ? BoardNestEntry.STATUS_READY : BoardNestEntry.STATUS_KITTEN_NURSERY);
+			return new BoardNestEntry(
+				this.worldPosition, name, tempKey, status, this.selectedTerrainId,
+				0, 0, lootSlots, this.pendingLoot.size(),
+				foodCount, foodOk, hp, maxHp, true,
+				this.lastDiarySummary == null ? "" : this.lastDiarySummary, false, kitCount
+			);
+		}
+
+		// 3) Dedicated 1-to-1 bound adult cat
 		if (this.boundCatUuid != null) {
+			Cat liveCat = null;
 			Entity e = serverLevel.getEntity(this.boundCatUuid);
 			if (e instanceof Cat c && c.isAlive() && !c.isBaby()) {
 				liveCat = c;
 			}
-		}
-		if (liveCat == null && this.boundCatUuid == null && this.boundKittenUuids.isEmpty()
-			&& !this.expeditionActive && !this.awaitingDeparture) {
-			List<Cat> nearby = serverLevel.getEntitiesOfClass(Cat.class, new AABB(this.worldPosition).inflate(8.0, 4.0, 8.0),
-				c -> {
-					if (!isDispatchableAdultCat(c, null)) {
-						return false;
-					}
-					BlockPos otherBound = ((LaowuCatAccess) c).laowu$getBoundNestPos();
-					return otherBound == null || otherBound.equals(this.worldPosition);
-				});
-			if (!nearby.isEmpty()) {
-				liveCat = nearby.getFirst();
-			}
-		}
-
-		String catName;
-		int laowuVal;
-		float hp = 0.0F;
-		float maxHp = 0.0F;
-		boolean hasBound = this.boundCatUuid != null;
-		if (this.expeditionActive || this.awaitingDeparture) {
-			catName = this.activeCatName;
-			laowuVal = this.activeCatLaowuValue;
-		} else if (liveCat != null) {
-			catName = LaowuCatNames.storedName(liveCat);
-			laowuVal = ((LaowuCatAccess) liveCat).laowu$getLaowuValue();
-			hp = liveCat.getHealth();
-			maxHp = liveCat.getMaxHealth();
-			if (liveCat.getUUID().equals(this.boundCatUuid)) {
+			String catName;
+			int laowuVal;
+			float hp = 0.0F;
+			float maxHp = 0.0F;
+			boolean canDispatch = false;
+			if (liveCat != null) {
+				catName = LaowuCatNames.storedName(liveCat);
+				laowuVal = ((LaowuCatAccess) liveCat).laowu$getLaowuValue();
+				hp = liveCat.getHealth();
+				maxHp = liveCat.getMaxHealth();
 				this.boundCatName = catName;
 				this.boundCatLaowu = laowuVal;
+				canDispatch = isDispatchableAdultCat(liveCat, null)
+					&& this.worldPosition.distToCenterSqr(liveCat.position()) <= 256.0;
+			} else {
+				catName = this.boundCatName == null ? "" : this.boundCatName;
+				laowuVal = this.boundCatLaowu;
 			}
-		} else if (hasBound) {
-			catName = this.boundCatName;
-			laowuVal = this.boundCatLaowu;
-		} else {
-			catName = this.candidateCatName == null ? "" : this.candidateCatName;
-			laowuVal = this.candidateCatLaowu;
+			int status;
+			if (liveCat != null && (((LaowuCatAccess) liveCat).laowu$isInDuel() || ((LaowuCatAccess) liveCat).laowu$isChasing())) {
+				status = BoardNestEntry.STATUS_DUELING;
+			} else if (liveCat != null && ((LaowuCatAccess) liveCat).laowu$isRestingInNest()) {
+				status = BoardNestEntry.STATUS_RESTING;
+			} else if (hasLootWaiting()) {
+				status = BoardNestEntry.STATUS_READY;
+			} else {
+				status = BoardNestEntry.STATUS_IDLE;
+			}
+			String tempKey = !catName.isEmpty() ? LaowuTemperament.tier(laowuVal).translationKey() : "";
+			return new BoardNestEntry(
+				this.worldPosition, catName, tempKey, status, this.selectedTerrainId,
+				0, 0, lootSlots, this.pendingLoot.size(),
+				foodCount, foodOk, hp, maxHp, true,
+				this.lastDiarySummary == null ? "" : this.lastDiarySummary, canDispatch, 0
+			);
 		}
 
-		int status;
-		if (this.awaitingDeparture) {
-			status = BoardNestEntry.STATUS_DEPARTING;
-		} else if (this.expeditionActive) {
-			status = BoardNestEntry.STATUS_AWAY;
-		} else if (liveCat != null && ((LaowuCatAccess) liveCat).laowu$isInDuel()) {
-			status = BoardNestEntry.STATUS_DUELING;
-		} else if (liveCat != null && ((LaowuCatAccess) liveCat).laowu$isRestingInNest()) {
-			status = BoardNestEntry.STATUS_RESTING;
-		} else if (hasLootWaiting()) {
-			status = BoardNestEntry.STATUS_READY;
-		} else {
-			status = BoardNestEntry.STATUS_IDLE;
+		// 4) Unbound idle nest with a unique 1-to-1 matched nearby unbound adult cat
+		if (preMatchedUnboundCat != null && isDispatchableAdultCat(preMatchedUnboundCat, null)) {
+			String catName = LaowuCatNames.storedName(preMatchedUnboundCat);
+			int laowuVal = ((LaowuCatAccess) preMatchedUnboundCat).laowu$getLaowuValue();
+			int status;
+			if (((LaowuCatAccess) preMatchedUnboundCat).laowu$isInDuel()) {
+				status = BoardNestEntry.STATUS_DUELING;
+			} else if (hasLootWaiting()) {
+				status = BoardNestEntry.STATUS_READY;
+			} else {
+				status = BoardNestEntry.STATUS_IDLE;
+			}
+			return new BoardNestEntry(
+				this.worldPosition, catName, LaowuTemperament.tier(laowuVal).translationKey(), status,
+				this.selectedTerrainId, 0, 0, lootSlots, this.pendingLoot.size(),
+				foodCount, foodOk, preMatchedUnboundCat.getHealth(), preMatchedUnboundCat.getMaxHealth(), false,
+				this.lastDiarySummary == null ? "" : this.lastDiarySummary, true, 0
+			);
 		}
 
-		String tempKey = (catName != null && !catName.isEmpty())
-			? LaowuTemperament.tier(laowuVal).translationKey()
-			: "";
-
+		// 5) Truly empty unbound nest (NO cat available -> never clone another nest's cat or show stale cache!)
+		int status = hasLootWaiting() ? BoardNestEntry.STATUS_READY : BoardNestEntry.STATUS_EMPTY;
 		return new BoardNestEntry(
-			this.worldPosition,
-			catName == null ? "" : catName,
-			tempKey,
-			status,
-			this.selectedTerrainId,
-			this.remainingTicks,
-			this.totalTicks,
-			lootSlots,
-			this.pendingLoot.size(),
-			foodCount,
-			foodOk,
-			hp,
-			maxHp,
-			hasBound,
-			this.lastDiarySummary == null ? "" : this.lastDiarySummary
+			this.worldPosition, "", "", status, this.selectedTerrainId,
+			0, 0, lootSlots, this.pendingLoot.size(),
+			foodCount, foodOk, 0.0F, 0.0F, false,
+			this.lastDiarySummary == null ? "" : this.lastDiarySummary, false, 0
 		);
+	}
+
+	/**
+	 * Performs globally deduplicated 1-to-1 matching between loaded unbound idle Cat Nests around
+	 * {@code seedNests} and nearby unbound dispatchable adult cats, ensuring that when Cat Nests
+	 * outnumber cats, each unbound cat previews on AT MOST ONE nest (food-loaded first, then nearest)!
+	 */
+	public static Map<BlockPos, Cat> matchUnboundNestsToCats(
+		ServerLevel serverLevel,
+		Collection<CatNestBlockEntity> seedNests,
+		@Nullable Player ownerFilter
+	) {
+		if (seedNests.isEmpty()) {
+			return Map.of();
+		}
+		// Collect loaded unbound idle nests within 2 chunks of every seed nest (fast, never loads chunks!)
+		Map<BlockPos, CatNestBlockEntity> unboundNests = new LinkedHashMap<>();
+		Set<Long> visitedChunks = new HashSet<>();
+		for (CatNestBlockEntity seed : seedNests) {
+			if (seed == null || seed.isRemoved()) continue;
+			if (seed.isUnboundIdleAdultNest()) {
+				unboundNests.putIfAbsent(seed.getBlockPos().immutable(), seed);
+			}
+			int baseCx = seed.getBlockPos().getX() >> 4;
+			int baseCz = seed.getBlockPos().getZ() >> 4;
+			for (int cx = baseCx - 2; cx <= baseCx + 2; cx++) {
+				for (int cz = baseCz - 2; cz <= baseCz + 2; cz++) {
+					long ck = (((long) cx) << 32) ^ (cz & 0xFFFFFFFFL);
+					if (!visitedChunks.add(ck)) continue;
+					LevelChunk chunk = serverLevel.getChunkSource().getChunkNow(cx, cz);
+					if (chunk == null) continue;
+					for (BlockEntity be : chunk.getBlockEntities().values()) {
+						if (be instanceof CatNestBlockEntity candidate && !candidate.isRemoved()
+							&& candidate.isUnboundIdleAdultNest()) {
+							unboundNests.putIfAbsent(candidate.getBlockPos().immutable(), candidate);
+						}
+					}
+				}
+			}
+		}
+		if (unboundNests.isEmpty()) {
+			return Map.of();
+		}
+
+		int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+		int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+		List<CatNestMatcher.UnboundNestSlot> slots = new ArrayList<>(unboundNests.size());
+		for (CatNestBlockEntity nest : unboundNests.values()) {
+			BlockPos p = nest.getBlockPos();
+			if (p.getX() < minX) minX = p.getX();
+			if (p.getY() < minY) minY = p.getY();
+			if (p.getZ() < minZ) minZ = p.getZ();
+			if (p.getX() > maxX) maxX = p.getX();
+			if (p.getY() > maxY) maxY = p.getY();
+			if (p.getZ() > maxZ) maxZ = p.getZ();
+			slots.add(new CatNestMatcher.UnboundNestSlot(p.immutable(), nest.hasValidFood()));
+		}
+
+		AABB searchBox = new AABB(
+			minX - CatNestMatcher.RANGE_XZ, minY - CatNestMatcher.RANGE_Y, minZ - CatNestMatcher.RANGE_XZ,
+			maxX + 1.0 + CatNestMatcher.RANGE_XZ, maxY + 1.0 + CatNestMatcher.RANGE_Y, maxZ + 1.0 + CatNestMatcher.RANGE_XZ
+		);
+		List<Cat> eligibleCats = serverLevel.getEntitiesOfClass(Cat.class, searchBox, c ->
+			isDispatchableAdultCat(c, ownerFilter) && ((LaowuCatAccess) c).laowu$getBoundNestPos() == null
+		);
+		if (eligibleCats.isEmpty()) {
+			return Map.of();
+		}
+
+		Map<UUID, Cat> catById = new HashMap<>(eligibleCats.size());
+		List<CatNestMatcher.UnboundCatCandidate> candidates = new ArrayList<>(eligibleCats.size());
+		for (Cat c : eligibleCats) {
+			catById.put(c.getUUID(), c);
+			candidates.add(new CatNestMatcher.UnboundCatCandidate(c.getUUID(), c.getX(), c.getY(), c.getZ()));
+		}
+
+		Map<BlockPos, UUID> matchedIds = CatNestMatcher.matchOneToOne(slots, candidates);
+		if (matchedIds.isEmpty()) {
+			return Map.of();
+		}
+		Map<BlockPos, Cat> matchedCats = new HashMap<>(matchedIds.size());
+		for (Map.Entry<BlockPos, UUID> entry : matchedIds.entrySet()) {
+			Cat c = catById.get(entry.getValue());
+			if (c != null) {
+				matchedCats.put(entry.getKey(), c);
+			}
+		}
+		return matchedCats;
 	}
 
 	private static boolean isDispatchableAdultCat(Cat cat, @Nullable Player owner) {
@@ -961,7 +1186,8 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			return false;
 		}
 		LaowuCatAccess access = (LaowuCatAccess) cat;
-		return !access.laowu$isCarried() && !access.laowu$isDeparting() && !access.laowu$isBusyInLockedFight();
+		return !access.laowu$isCarried() && !access.laowu$isDeparting()
+			&& !access.laowu$isBusyInLockedFight() && !access.laowu$isInDuel() && !access.laowu$isChasing();
 	}
 
 	public void rememberCandidateCat(Cat cat) {
@@ -1014,28 +1240,12 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 				return null;
 			}
 		}
-		// 2) Otherwise select only nearby UNBOUND adult cats (never dispatch baby kittens or carried cats!)
-		AABB area = new AABB(this.worldPosition).inflate(10.0, 5.0, 10.0);
-		List<Cat> cats = level.getEntitiesOfClass(Cat.class, area, c -> {
-			if (!isDispatchableAdultCat(c, owner)) {
-				return false;
-			}
-			BlockPos otherBound = ((LaowuCatAccess) c).laowu$getBoundNestPos();
-			return otherBound == null || otherBound.equals(this.worldPosition);
-		});
-		if (cats.isEmpty()) {
-			return null;
+		// 2) Otherwise use globally deduplicated 1-to-1 matching across nearby unbound idle nests
+		//    so multiple empty nests NEVER claim or display the same single unbound cat!
+		if (level instanceof ServerLevel serverLevel) {
+			return matchUnboundNestsToCats(serverLevel, List.of(this), owner).get(this.worldPosition);
 		}
-		if (this.candidateCatUuid != null) {
-			for (Cat cat : cats) {
-				if (cat.getUUID().equals(this.candidateCatUuid)) {
-					return cat;
-				}
-			}
-		}
-		cats.sort(Comparator.comparingDouble(c -> c.distanceToSqr(
-			this.worldPosition.getX() + 0.5, this.worldPosition.getY(), this.worldPosition.getZ() + 0.5)));
-		return cats.getFirst();
+		return null;
 	}
 
 	@Nullable
@@ -1094,6 +1304,9 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 
 	public CatNestSyncData createSyncData() {
 		boolean active = this.expeditionActive || this.awaitingDeparture;
+		if (!active && this.level instanceof ServerLevel sl) {
+			validateOrClearCandidateCache(sl);
+		}
 		String displayName = active ? this.activeCatName : this.candidateCatName;
 		int laowuVal = active ? this.activeCatLaowuValue : this.candidateCatLaowu;
 		if (!active && this.level instanceof ServerLevel sl) {
@@ -1109,10 +1322,15 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 					this.candidateCatName = displayName;
 					this.candidateCatLaowu = laowuVal;
 				}
+			} else if (this.candidateCatUuid == null && this.boundCatUuid != null) {
+				displayName = this.boundCatName;
+				laowuVal = this.boundCatLaowu;
 			}
 		}
 		boolean hasCat = active || this.candidateCatUuid != null;
-		String tempKey = hasCat ? LaowuTemperament.tier(laowuVal).translationKey() : "";
+		boolean hasBoundAdult = this.boundCatUuid != null;
+		int kittenCount = this.boundKittenUuids.size();
+		String tempKey = (hasCat || hasBoundAdult) ? LaowuTemperament.tier(laowuVal).translationKey() : "";
 		return new CatNestSyncData(
 			this.worldPosition,
 			this.expeditionActive,
@@ -1122,11 +1340,13 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			this.totalTicks,
 			this.pendingLoot.size(),
 			hasCat,
-			displayName == null ? "" : displayName,
+			(hasCat || hasBoundAdult) && displayName != null ? displayName : "",
 			tempKey,
 			this.lastDiarySummary == null ? "" : this.lastDiarySummary,
 			ConvertTableCompat.isConvertTableLoaded(),
-			ConvertTableCompat.isFarmersDelightLoaded()
+			ConvertTableCompat.isFarmersDelightLoaded(),
+			hasBoundAdult,
+			kittenCount
 		);
 	}
 
