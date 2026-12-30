@@ -11,19 +11,22 @@ import java.util.UUID;
 import net.minecraft.core.BlockPos;
 
 /**
- * Pure deterministic 1-to-1 matcher assigning nearby unbound dispatchable adult cats to
- * unbound idle Cat Nests so that when Cat Nests outnumber cats (e.g. a 2x2 Large Cat Nest with 1 cat),
- * a single cat is NEVER duplicated across multiple empty nests on either the Dispatch Board
- * or individual Cat Nest screens!
- *
- * Priority order:
- * 1) Unbound nests that already have valid expedition food loaded take precedence over empty un-fed nests
- * 2) Shorter squared distance between nest center and cat
- * 3) Deterministic BlockPos & UUID tie-breakers
+ * Pure deterministic 1-to-1 matcher & canonical range geometry shared across Cat Nest GUI,
+ * Unified Dispatch Board, candidate cache validation, and expedition dispatch execution:
+ * - Unbound adult cats use ONE exact range predicate ({@link #isUnboundInRange}):
+ *   Euclidean radius <= 10.5 blocks ({@code distSqr <= 110.25}) and vertical delta <= 5.5 blocks.
+ * - Bound adult cats use ONE exact range predicate ({@link #isBoundInRange}):
+ *   Euclidean radius <= 16.0 blocks ({@code distSqr <= 256.0}).
+ * - When Cat Nests outnumber cats, each unbound cat matches AT MOST ONE unbound idle nest:
+ *   1) Fed unbound nests take precedence over un-fed unbound nests
+ *   2) Shorter squared distance between nest center and cat
+ *   3) Deterministic BlockPos & UUID tie-breakers
  */
 public final class CatNestMatcher {
-	public static final double RANGE_XZ = 10.5;
-	public static final double RANGE_Y = 5.5;
+	public static final double UNBOUND_RANGE_XZ = 10.5;
+	public static final double UNBOUND_RANGE_Y = 5.5;
+	public static final double UNBOUND_MAX_DIST_SQR = UNBOUND_RANGE_XZ * UNBOUND_RANGE_XZ; // 110.25
+	public static final double BOUND_MAX_DIST_SQR = 256.0; // 16.0 blocks
 
 	public record UnboundNestSlot(BlockPos pos, boolean hasValidFood) {
 	}
@@ -43,6 +46,22 @@ public final class CatNestMatcher {
 	private CatNestMatcher() {
 	}
 
+	/** Canonical distance check for unbound adult cat matching, cache validation, GUI & dispatch. */
+	public static boolean isUnboundInRange(BlockPos nestPos, double x, double y, double z) {
+		double dx = x - (nestPos.getX() + 0.5);
+		double dy = y - (nestPos.getY() + 0.5);
+		double dz = z - (nestPos.getZ() + 0.5);
+		return Math.abs(dy) <= UNBOUND_RANGE_Y && (dx * dx + dy * dy + dz * dz) <= UNBOUND_MAX_DIST_SQR;
+	}
+
+	/** Canonical distance check for a 1-to-1 bound adult cat relative to its own bound nest. */
+	public static boolean isBoundInRange(BlockPos nestPos, double x, double y, double z) {
+		double dx = x - (nestPos.getX() + 0.5);
+		double dy = y - (nestPos.getY() + 0.5);
+		double dz = z - (nestPos.getZ() + 0.5);
+		return (dx * dx + dy * dy + dz * dz) <= BOUND_MAX_DIST_SQR;
+	}
+
 	public static Map<BlockPos, UUID> matchOneToOne(
 		List<UnboundNestSlot> nests,
 		List<UnboundCatCandidate> cats
@@ -56,10 +75,10 @@ public final class CatNestMatcher {
 			double ny = nest.pos().getY() + 0.5;
 			double nz = nest.pos().getZ() + 0.5;
 			for (UnboundCatCandidate cat : cats) {
-				double dx = cat.x() - nx;
-				double dy = cat.y() - ny;
-				double dz = cat.z() - nz;
-				if (Math.abs(dx) <= RANGE_XZ && Math.abs(dy) <= RANGE_Y && Math.abs(dz) <= RANGE_XZ) {
+				if (isUnboundInRange(nest.pos(), cat.x(), cat.y(), cat.z())) {
+					double dx = cat.x() - nx;
+					double dy = cat.y() - ny;
+					double dz = cat.z() - nz;
 					double distSqr = dx * dx + dy * dy + dz * dz;
 					pairs.add(new Pair(nest.pos(), cat.uuid(), nest.hasValidFood(), distSqr));
 				}

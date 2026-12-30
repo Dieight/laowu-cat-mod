@@ -3,6 +3,7 @@ package com.laowu.board;
 import com.laowu.LaowuBlocksAndItems;
 import com.laowu.network.LaowuNetworking;
 import java.util.Objects;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
@@ -19,6 +20,7 @@ public final class DispatchBoardMenu extends AbstractContainerMenu {
 	private final DispatchBoardBlockEntity board;
 	private DispatchBoardSyncData syncData;
 	private DispatchBoardSyncData lastBroadcastSyncData;
+	private int syncTicker;
 
 	// Client constructor
 	public DispatchBoardMenu(int syncId, Inventory playerInv, DispatchBoardSyncData openData) {
@@ -39,12 +41,16 @@ public final class DispatchBoardMenu extends AbstractContainerMenu {
 	@Override
 	public void broadcastChanges() {
 		super.broadcastChanges();
-		if (this.viewer instanceof ServerPlayer sp && this.board != null) {
-			DispatchBoardSyncData current = this.board.createSyncData();
-			if (!Objects.equals(current, this.lastBroadcastSyncData)) {
-				this.lastBroadcastSyncData = current;
-				this.syncData = current;
-				LaowuNetworking.syncBoardToPlayer(sp, current);
+		if (this.viewer instanceof ServerPlayer sp && this.board != null
+			&& this.board.getLevel() instanceof ServerLevel serverLevel) {
+			if (++this.syncTicker >= 5) {
+				this.syncTicker = 0;
+				DispatchBoardSyncData current = this.board.createSyncDataForPlayer(serverLevel, sp);
+				if (!Objects.equals(current, this.lastBroadcastSyncData)) {
+					this.lastBroadcastSyncData = current;
+					this.syncData = current;
+					LaowuNetworking.syncBoardToPlayer(sp, current);
+				}
 			}
 		}
 	}

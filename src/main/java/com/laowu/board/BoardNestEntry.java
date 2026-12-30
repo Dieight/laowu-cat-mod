@@ -28,7 +28,9 @@ public record BoardNestEntry(
 	boolean boundCat,
 	String lastDiarySummary,
 	boolean dispatchable,
-	int boundKittenCount
+	int boundKittenCount,
+	String targetCatUuid,
+	boolean ownedByOtherPlayer
 ) {
 	public static final int STATUS_IDLE = 0;
 	public static final int STATUS_DEPARTING = 1;
@@ -61,7 +63,9 @@ public record BoardNestEntry(
 				buf.readBoolean(),
 				buf.readUtf(200),
 				buf.readBoolean(),
-				buf.readVarInt()
+				buf.readVarInt(),
+				buf.readUtf(40),
+				buf.readBoolean()
 			);
 		}
 
@@ -84,6 +88,8 @@ public record BoardNestEntry(
 			buf.writeUtf(e.lastDiarySummary, 200);
 			buf.writeBoolean(e.dispatchable);
 			buf.writeVarInt(e.boundKittenCount);
+			buf.writeUtf(e.targetCatUuid, 40);
+			buf.writeBoolean(e.ownedByOtherPlayer);
 		}
 	};
 
@@ -131,6 +137,8 @@ public record BoardNestEntry(
 		out.putString("Diary", lastDiarySummary);
 		out.putBoolean("Disp", dispatchable);
 		out.putInt("Kits", boundKittenCount);
+		out.putString("CatId", targetCatUuid);
+		out.putBoolean("OtherOwn", ownedByOtherPlayer);
 	}
 
 	public static BoardNestEntry load(ValueInput in) {
@@ -151,14 +159,16 @@ public record BoardNestEntry(
 			in.getBooleanOr("Bound", false),
 			in.getStringOr("Diary", ""),
 			in.getBooleanOr("Disp", false),
-			in.getIntOr("Kits", 0)
+			in.getIntOr("Kits", 0),
+			in.getStringOr("CatId", ""),
+			in.getBooleanOr("OtherOwn", false)
 		);
 	}
 
 	public static BoardNestEntry unloaded(BlockPos pos, boolean missing) {
 		return new BoardNestEntry(
 			pos, "", "", missing ? STATUS_MISSING : STATUS_UNLOADED,
-			0, 0, 0, 0, 0, 0, false, 0.0F, 0.0F, false, "", false, 0
+			0, 0, 0, 0, 0, 0, false, 0.0F, 0.0F, false, "", false, 0, "", false
 		);
 	}
 }

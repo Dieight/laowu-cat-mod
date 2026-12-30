@@ -109,10 +109,11 @@ public final class DispatchBoardScreen extends AbstractContainerScreen<DispatchB
 			b -> {
 				BoardNestEntry sel = currentSelected();
 				if (sel != null) {
-					int act = sel.isExpeditionBusy()
+					boolean busy = sel.isExpeditionBusy();
+					int act = busy
 						? LaowuNetworking.BOARD_REMOTE_RECALL
 						: LaowuNetworking.BOARD_REMOTE_DISPATCH;
-					sendBoardAction(sel.nestPos(), act, this.selectedTerrainId);
+					sendBoardAction(sel.nestPos(), act, this.selectedTerrainId, busy ? "" : sel.targetCatUuid());
 				}
 			}
 		).bounds(this.leftPos + 120, this.topPos + 153, 74, 18).build());
@@ -192,7 +193,8 @@ public final class DispatchBoardScreen extends AbstractContainerScreen<DispatchB
 				this.dispatchOrRecallBtn.active = usable;
 			} else {
 				this.dispatchOrRecallBtn.setMessage(Component.translatable("laowu.nest.btn.dispatch"));
-				this.dispatchOrRecallBtn.active = usable && sel.foodValid() && sel.dispatchable();
+				this.dispatchOrRecallBtn.active = usable && sel.foodValid() && sel.dispatchable()
+					&& !sel.targetCatUuid().isEmpty();
 			}
 		}
 	}
@@ -206,8 +208,12 @@ public final class DispatchBoardScreen extends AbstractContainerScreen<DispatchB
 	}
 
 	private void sendBoardAction(BlockPos nestPos, int action, int value) {
+		sendBoardAction(nestPos, action, value, "");
+	}
+
+	private void sendBoardAction(BlockPos nestPos, int action, int value, String expectedCatUuid) {
 		ClientPlayNetworking.send(new LaowuNetworking.BoardActionPayload(
-			this.menu.syncData().boardPos(), nestPos, action, value
+			this.menu.syncData().boardPos(), nestPos, action, value, expectedCatUuid
 		));
 	}
 
@@ -303,10 +309,15 @@ public final class DispatchBoardScreen extends AbstractContainerScreen<DispatchB
 			bindNote = Component.translatable("laowu.board.bound_kittens", sel.boundKittenCount()).getString();
 			bindColor = 0xFF8C3B7E;
 		} else if (sel.boundCat()) {
-			bindNote = Component.translatable(sel.dispatchable() || sel.isExpeditionBusy()
-				? "laowu.board.bound_yes"
-				: "laowu.board.bound_far").getString();
-			bindColor = sel.dispatchable() || sel.isExpeditionBusy() ? 0xFF2D6E34 : 0xFF9C5E1A;
+			if (sel.ownedByOtherPlayer()) {
+				bindNote = Component.translatable("laowu.board.bound_other_owner").getString();
+				bindColor = 0xFF9C4A3A;
+			} else {
+				bindNote = Component.translatable(sel.dispatchable() || sel.isExpeditionBusy()
+					? "laowu.board.bound_yes"
+					: "laowu.board.bound_far").getString();
+				bindColor = sel.dispatchable() || sel.isExpeditionBusy() ? 0xFF2D6E34 : 0xFF9C5E1A;
+			}
 		} else if (sel.dispatchable()) {
 			bindNote = Component.translatable("laowu.board.bound_no").getString();
 			bindColor = 0xFF826A54;

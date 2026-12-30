@@ -7,6 +7,7 @@ import com.laowu.cat.LaowuCarryHandler;
 import com.laowu.expedition.ExpeditionTerrain;
 import com.laowu.nest.CatNestBlockEntity;
 import com.laowu.nest.CatNestSyncData;
+import java.util.UUID;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.BlockPos;
@@ -30,14 +31,18 @@ public final class LaowuNetworking {
 	public static final int BOARD_REMOTE_RECALL = 4;
 	public static final int BOARD_UNBIND_NEST = 5;
 
-	public record NestActionPayload(BlockPos nestPos, int action, int terrainId) implements CustomPacketPayload {
+	public record NestActionPayload(BlockPos nestPos, int action, int terrainId, String expectedCatUuid) implements CustomPacketPayload {
 		public static final Type<NestActionPayload> TYPE =
 			new Type<>(Identifier.fromNamespaceAndPath(LaowuMod.MOD_ID, "nest_action"));
+
+		public NestActionPayload(BlockPos nestPos, int action, int terrainId) {
+			this(nestPos, action, terrainId, "");
+		}
 
 		public static final StreamCodec<RegistryFriendlyByteBuf, NestActionPayload> STREAM_CODEC = new StreamCodec<>() {
 			@Override
 			public NestActionPayload decode(RegistryFriendlyByteBuf buf) {
-				return new NestActionPayload(buf.readBlockPos(), buf.readVarInt(), buf.readVarInt());
+				return new NestActionPayload(buf.readBlockPos(), buf.readVarInt(), buf.readVarInt(), buf.readUtf(40));
 			}
 
 			@Override
@@ -45,6 +50,7 @@ public final class LaowuNetworking {
 				buf.writeBlockPos(payload.nestPos);
 				buf.writeVarInt(payload.action);
 				buf.writeVarInt(payload.terrainId);
+				buf.writeUtf(payload.expectedCatUuid == null ? "" : payload.expectedCatUuid, 40);
 			}
 		};
 
@@ -76,14 +82,18 @@ public final class LaowuNetworking {
 		}
 	}
 
-	public record BoardActionPayload(BlockPos boardPos, BlockPos targetNestPos, int action, int value) implements CustomPacketPayload {
+	public record BoardActionPayload(BlockPos boardPos, BlockPos targetNestPos, int action, int value, String expectedCatUuid) implements CustomPacketPayload {
 		public static final Type<BoardActionPayload> TYPE =
 			new Type<>(Identifier.fromNamespaceAndPath(LaowuMod.MOD_ID, "board_action"));
+
+		public BoardActionPayload(BlockPos boardPos, BlockPos targetNestPos, int action, int value) {
+			this(boardPos, targetNestPos, action, value, "");
+		}
 
 		public static final StreamCodec<RegistryFriendlyByteBuf, BoardActionPayload> STREAM_CODEC = new StreamCodec<>() {
 			@Override
 			public BoardActionPayload decode(RegistryFriendlyByteBuf buf) {
-				return new BoardActionPayload(buf.readBlockPos(), buf.readBlockPos(), buf.readVarInt(), buf.readVarInt());
+				return new BoardActionPayload(buf.readBlockPos(), buf.readBlockPos(), buf.readVarInt(), buf.readVarInt(), buf.readUtf(40));
 			}
 
 			@Override
@@ -92,6 +102,7 @@ public final class LaowuNetworking {
 				buf.writeBlockPos(payload.targetNestPos);
 				buf.writeVarInt(payload.action);
 				buf.writeVarInt(payload.value);
+				buf.writeUtf(payload.expectedCatUuid == null ? "" : payload.expectedCatUuid, 40);
 			}
 		};
 
@@ -180,9 +191,10 @@ public final class LaowuNetworking {
 				switch (payload.action()) {
 					case ACTION_SELECT_TERRAIN -> {
 						nest.selectTerrain(payload.terrainId());
-						syncNestToPlayer(player, nest.createSyncData());
+						syncNestToPlayer(player, nest.createSyncData(player));
 					}
-					case ACTION_DISPATCH -> nest.tryStartExpedition(player, ExpeditionTerrain.byId(payload.terrainId()));
+					case ACTION_DISPATCH -> nest.tryStartExpedition(
+						player, ExpeditionTerrain.byId(payload.terrainId()), parseOptionalUuid(payload.expectedCatUuid()));
 					case ACTION_RECALL -> nest.recallEarly(player);
 					default -> {
 					}
@@ -207,7 +219,8 @@ public final class LaowuNetworking {
 					}
 					case BOARD_REFRESH -> board.refreshAndSync(serverLevel);
 					case BOARD_REMOTE_TERRAIN -> board.remoteSelectTerrain(player, payload.targetNestPos(), payload.value());
-					case BOARD_REMOTE_DISPATCH -> board.remoteDispatch(player, payload.targetNestPos(), payload.value());
+					case BOARD_REMOTE_DISPATCH -> board.remoteDispatch(
+						player, payload.targetNestPos(), payload.value(), parseOptionalUuid(payload.expectedCatUuid()));
 					case BOARD_REMOTE_RECALL -> board.remoteRecall(player, payload.targetNestPos());
 					case BOARD_UNBIND_NEST -> {
 						board.unbindNest(payload.targetNestPos());
@@ -216,9 +229,20 @@ public final class LaowuNetworking {
 					default -> {
 					}
 				}
-				syncBoardToPlayer(player, board.createSyncData());
+				syncBoardToPlayer(player, board.createSyncDataForPlayer(serverLevel, player));
 			});
 		});
+	}
+
+	private static UUID parseOptionalUuid(String raw) {
+		if (raw == null || raw.isBlank()) {
+			return null;
+		}
+		try {
+			return UUID.fromString(raw);
+		} catch (IllegalArgumentException ignored) {
+			return new UUID(0L, 0L);
+		}
 	}
 
 	public static void syncNestToPlayer(ServerPlayer player, CatNestSyncData data) {

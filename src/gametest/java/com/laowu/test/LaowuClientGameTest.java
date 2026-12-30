@@ -2428,9 +2428,12 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			catB.hurtTime = 0;
 			catA.setPos(base.getX() - 0.4, base.getY(), base.getZ() + 2.5);
 			catB.setPos(base.getX() + 1.2, base.getY(), base.getZ() + 2.5);
+			catA.setDeltaMovement(Vec3.ZERO);
+			catA.getNavigation().stop();
 			catB.setDeltaMovement(Vec3.ZERO);
 			catB.getNavigation().stop();
-			// Hold catB in brief CHEW_GUM taunt so it doesn't randomly pounce past catA during the 13t windup
+			// Hold catB in standoff facing catA during the 13t windup so it stays in-range instead of circling past 3.5m
+			((LaowuCatAccess) catB).laowu$setStandoffTicks(25);
 			((LaowuCatAccess) catB).laowu$playChewGum(catA);
 			((LaowuCatAccess) catA).laowu$performEarthSlam(catB, true);
 			if (((LaowuCatAccess) catA).laowu$getActionState() != LaowuActionState.EARTH_SLAM) {
@@ -2834,6 +2837,409 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 				level.setBlock(p5BoardPos.south().west().offset(0, dy - 1, 0), Blocks.AIR.defaultBlockState(), 3);
 				level.setBlock(p5BoardPos.south().east().offset(0, dy - 1, 0), Blocks.AIR.defaultBlockState(), 3);
 			}
+		});
+		context.waitTicks(2);
+
+		// ==================== P5-C: v1.2.6 Diagonal Range Boundary Consistency (Board GUI == Cat Nest GUI == Execution) ====================
+		// Exact repro: fed unbound nest at base+(0,0,3) + same-owner unbound adult DiagonalOwn at diagonal offset (+9.8, 0, +9.8)
+		// (dx=9.3, dz=9.3, distSqr=173.23 > 110.25): BOTH Board GUI & Nest GUI must report empty/non-dispatchable and refuse dispatch!
+		// Moving DiagonalOwn inside the canonical 10.5m sphere (+7.5, 0, +7.5, distSqr=98.25): BOTH GUIs report DiagonalOwn with
+		// exact matching targetCatUuid, and real click on Board GUI "出发" binds & dispatches DiagonalOwn (food 2->1)!
+		BlockPos p5cNestPos = base.offset(0, 0, 3);
+		BlockPos p5cBoardPos = base.offset(2, 1, 3);
+		final Cat[] p5cCatRef = new Cat[1];
+
+		singleplayer.getServer().runCommand("time set 6000");
+		singleplayer.getServer().runCommand("difficulty peaceful");
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			for (Cat c : level.getEntitiesOfClass(Cat.class, new AABB(base).inflate(32.0))) {
+				c.discard();
+			}
+			// Extend floor smoothly to cover diagonal (x+12, z+16)
+			for (int dx = -4; dx <= 14; dx++) {
+				for (int dz = -2; dz <= 16; dz++) {
+					level.setBlock(base.offset(dx, -1, dz), Blocks.SMOOTH_QUARTZ.defaultBlockState(), 3);
+					for (int dy = 0; dy <= 3; dy++) {
+						level.setBlock(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+					}
+				}
+			}
+			level.setBlock(p5cNestPos, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+			level.setBlock(p5cBoardPos, LaowuBlocksAndItems.DISPATCH_BOARD.defaultBlockState()
+				.setValue(DispatchBoardBlock.FACING, Direction.NORTH), 3);
+			CatNestBlockEntity nest = (CatNestBlockEntity) level.getBlockEntity(p5cNestPos);
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(p5cBoardPos);
+			nest.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.BREAD, 2));
+			board.bindNest(p5cNestPos);
+
+			Cat diag = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			diag.tame(player);
+			diag.setCustomName(Component.literal("DiagonalOwn"));
+			diag.setPos(p5cNestPos.getX() + 9.8, p5cNestPos.getY(), p5cNestPos.getZ() + 9.8);
+			diag.setOrderedToSit(true);
+			level.addFreshEntity(diag);
+			p5cCatRef[0] = diag;
+			board.refreshAndSync(level);
+			player.teleportTo(p5cNestPos.getX() + 1.0, p5cNestPos.getY(), p5cNestPos.getZ() - 1.4);
+		});
+		context.waitTicks(12);
+
+		// Part 1: Outside 10.5m sphere (diagonal distSqr=173.23) -> BOTH Board GUI and Nest GUI agree: EMPTY & non-dispatchable!
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(p5cBoardPos), Direction.NORTH, p5cBoardPos, false)));
+		context.waitForScreen(DispatchBoardScreen.class);
+		context.waitTicks(2);
+		context.runOnClient(mc -> {
+			DispatchBoardMenu bm = (DispatchBoardMenu) mc.player.containerMenu;
+			BoardNestEntry e = bm.syncData().entries().getFirst();
+			if (e.statusCode() != BoardNestEntry.STATUS_EMPTY || e.dispatchable()
+				|| !e.catName().isEmpty() || !e.targetCatUuid().isEmpty()) {
+				throw new AssertionError("P5-C(out): Board GUI falsely matched diagonal out-of-sphere cat! entry=" + e);
+			}
+			mc.player.closeContainer();
+		});
+		context.waitTicks(2);
+
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(p5cNestPos), Direction.UP, p5cNestPos, false)));
+		context.waitForScreen(CatNestScreen.class);
+		context.waitTicks(2);
+		context.runOnClient(mc -> {
+			CatNestMenu nm = (CatNestMenu) mc.player.containerMenu;
+			if (nm.syncData().hasCandidateCat() || !nm.syncData().catName().isEmpty()
+				|| !nm.syncData().targetCatUuid().isEmpty()) {
+				throw new AssertionError("P5-C(out): Cat Nest GUI mismatched Board GUI! sync=" + nm.syncData());
+			}
+			mc.player.closeContainer();
+		});
+		context.waitTicks(2);
+
+		// Direct dispatch attempts outside sphere must refuse with 0 food consumed, then move cat INSIDE 10.5m diagonal sphere!
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			CatNestBlockEntity nest = (CatNestBlockEntity) level.getBlockEntity(p5cNestPos);
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(p5cBoardPos);
+			if (board.remoteDispatch(player, p5cNestPos, ExpeditionTerrain.LOWLAND.id())
+				|| nest.tryStartExpedition(player, ExpeditionTerrain.LOWLAND)
+				|| nest.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 2) {
+				throw new AssertionError("P5-C(out): Out-of-sphere diagonal cat illegally dispatched!");
+			}
+			// Move DiagonalOwn inside canonical 10.5m sphere: (dx=7.0, dz=7.0 -> distSqr=98.25 <= 110.25)
+			p5cCatRef[0].setPos(p5cNestPos.getX() + 7.5, p5cNestPos.getY(), p5cNestPos.getZ() + 7.5);
+			board.refreshAndSync(level);
+		});
+		context.waitTicks(6);
+
+		// Part 2: Inside 10.5m sphere -> BOTH Nest GUI & Board GUI show DiagonalOwn with exact UUID, and real click dispatches it!
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(p5cNestPos), Direction.UP, p5cNestPos, false)));
+		context.waitForScreen(CatNestScreen.class);
+		context.waitTicks(2);
+		final String[] p5cExpectedUuid = new String[1];
+		singleplayer.getServer().runOnServer(server -> p5cExpectedUuid[0] = p5cCatRef[0].getUUID().toString());
+		context.runOnClient(mc -> {
+			CatNestMenu nm = (CatNestMenu) mc.player.containerMenu;
+			if (!nm.syncData().hasCandidateCat() || !"DiagonalOwn".equals(nm.syncData().catName())
+				|| !p5cExpectedUuid[0].equals(nm.syncData().targetCatUuid())) {
+				throw new AssertionError("P5-C(in): Cat Nest GUI did not match in-sphere diagonal cat! sync=" + nm.syncData());
+			}
+			mc.player.closeContainer();
+		});
+		context.waitTicks(2);
+
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(p5cBoardPos), Direction.NORTH, p5cBoardPos, false)));
+		context.waitForScreen(DispatchBoardScreen.class);
+		context.waitTicks(2);
+		context.runOnClient(mc -> {
+			DispatchBoardMenu bm = (DispatchBoardMenu) mc.player.containerMenu;
+			BoardNestEntry e = bm.syncData().entries().getFirst();
+			if (!e.dispatchable() || !"DiagonalOwn".equals(e.catName())
+				|| !p5cExpectedUuid[0].equals(e.targetCatUuid())) {
+				throw new AssertionError("P5-C(in): Board GUI did not match in-sphere diagonal cat! entry=" + e);
+			}
+		});
+		context.clickScreenButton("laowu.nest.btn.dispatch");
+		context.waitTicks(4);
+		context.runOnClient(mc -> mc.player.closeContainer());
+		context.waitTicks(2);
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			CatNestBlockEntity nest = (CatNestBlockEntity) level.getBlockEntity(p5cNestPos);
+			if (!nest.isAwaitingDeparture() || !p5cCatRef[0].getUUID().equals(nest.getBoundCatUuid())
+				|| nest.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 1) {
+				throw new AssertionError("P5-C(in): Real Board dispatch click did not launch DiagonalOwn! awaiting="
+					+ nest.isAwaitingDeparture() + ", bound=" + nest.getBoundCatUuid()
+					+ ", food=" + nest.getItem(CatNestBlockEntity.SLOT_FOOD).getCount());
+			}
+			nest.recallEarly(player);
+			p5cCatRef[0].discard();
+			level.setBlock(p5cNestPos, Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(p5cBoardPos, Blocks.AIR.defaultBlockState(), 3);
+		});
+		context.waitTicks(2);
+
+		// ==================== P5-D: v1.2.6 Multi-Owner + Dynamic TOCTOU Reallocation Consistency ====================
+		// 1) Exact multi-owner repro: Nest1 (2 bread) + Nest2 (no food), OtherOwner right next to Nest1, Mine near Nest2 ->
+		//    Player0's Board GUI & Nest1 GUI BOTH show Mine (NOT OtherOwner!), Nest2 is STATUS_EMPTY, and real click dispatches Mine!
+		// 2) Dynamic TOCTOU stale-UUID guard: while Board GUI displays CatA, move CatA away so CatB becomes eligible ->
+		//    dispatch packet carrying stale CatA UUID MUST REFUSE (0 food consumed, CatB NOT secretly dispatched!) & refresh GUI to CatB!
+		// 3) Bound other-owner nest: binding OtherOwner to Nest1 shows ownedByOtherPlayer=true & dispatchable=false on BOTH GUIs and refuses!
+		BlockPos p5dNest1 = base.offset(0, 0, 3);
+		BlockPos p5dNest2 = base.offset(3, 0, 3);
+		BlockPos p5dBoardPos = base.offset(2, 1, 5);
+		final Cat[] p5dCats = new Cat[3]; // [0]=Mine, [1]=OtherOwner, [2]=MineBackup
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			level.setBlock(p5dNest1, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+			level.setBlock(p5dNest2, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+			level.setBlock(p5dBoardPos, LaowuBlocksAndItems.DISPATCH_BOARD.defaultBlockState()
+				.setValue(DispatchBoardBlock.FACING, Direction.NORTH), 3);
+
+			CatNestBlockEntity n1 = (CatNestBlockEntity) level.getBlockEntity(p5dNest1);
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(p5dBoardPos);
+			n1.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.BREAD, 2));
+			board.bindNest(p5dNest1);
+			board.bindNest(p5dNest2);
+
+			Cat mine = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			mine.tame(player);
+			mine.setCustomName(Component.literal("Mine"));
+			mine.setPos(p5dNest2.getX() + 0.5, p5dNest2.getY(), p5dNest2.getZ() + 1.6);
+			mine.setOrderedToSit(true);
+			level.addFreshEntity(mine);
+			p5dCats[0] = mine;
+
+			Cat other = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			other.setTame(true, false);
+			other.setCustomName(Component.literal("OtherOwner"));
+			other.setPos(p5dNest1.getX() + 0.5, p5dNest1.getY(), p5dNest1.getZ() + 1.1);
+			other.setOrderedToSit(true);
+			level.addFreshEntity(other);
+			server.getCommands().performPrefixedCommand(
+				server.createCommandSourceStack().withSuppressedOutput(),
+				"data modify entity " + other.getStringUUID() + " Owner set value [I;101,202,303,404]"
+			);
+			if (!other.isTame() || other.getOwnerReference() == null
+				|| player.getUUID().equals(other.getOwnerReference().getUUID())) {
+				throw new AssertionError("P5-D: Failed setting distinct owner UUID on OtherOwner cat!");
+			}
+			p5dCats[1] = other;
+			board.refreshAndSync(level);
+			player.teleportTo(p5dNest1.getX() + 1.5, p5dNest1.getY(), p5dNest1.getZ() - 1.2);
+		});
+		context.waitTicks(12);
+
+		final String[] p5dUuids = new String[3];
+		singleplayer.getServer().runOnServer(server -> {
+			p5dUuids[0] = p5dCats[0].getUUID().toString();
+			p5dUuids[1] = p5dCats[1].getUUID().toString();
+		});
+
+		// Part 1: Open Board GUI & Nest 1 GUI -> BOTH MUST show Mine on Nest 1 (NEVER OtherOwner!) and EMPTY on Nest 2!
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(p5dBoardPos), Direction.NORTH, p5dBoardPos, false)));
+		context.waitForScreen(DispatchBoardScreen.class);
+		context.waitTicks(3);
+		context.takeScreenshot(TestScreenshotOptions.of("12_p5d_multi_owner_board_gui").withSize(1280, 720));
+		context.runOnClient(mc -> {
+			DispatchBoardMenu bm = (DispatchBoardMenu) mc.player.containerMenu;
+			List<BoardNestEntry> entries = bm.syncData().entries();
+			if (entries.size() != 2) {
+				throw new AssertionError("P5-D: Expected 2 board entries, got " + entries.size());
+			}
+			BoardNestEntry e0 = entries.get(0);
+			BoardNestEntry e1 = entries.get(1);
+			if (!"Mine".equals(e0.catName()) || !e0.dispatchable() || !p5dUuids[0].equals(e0.targetCatUuid())
+				|| e0.ownedByOtherPlayer()) {
+				throw new AssertionError("P5-D: Board GUI row 0 must display player's own Mine (not OtherOwner)! e0=" + e0);
+			}
+			if (e1.statusCode() != BoardNestEntry.STATUS_EMPTY || e1.dispatchable() || !e1.catName().isEmpty()) {
+				throw new AssertionError("P5-D: Board GUI row 1 must be STATUS_EMPTY! e1=" + e1);
+			}
+			mc.player.closeContainer();
+		});
+		context.waitTicks(2);
+
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(p5dNest1), Direction.UP, p5dNest1, false)));
+		context.waitForScreen(CatNestScreen.class);
+		context.waitTicks(3);
+		context.takeScreenshot(TestScreenshotOptions.of("13_p5d_multi_owner_nest_gui").withSize(1280, 720));
+		context.runOnClient(mc -> {
+			CatNestMenu nm = (CatNestMenu) mc.player.containerMenu;
+			if (!nm.syncData().hasCandidateCat() || !"Mine".equals(nm.syncData().catName())
+				|| !p5dUuids[0].equals(nm.syncData().targetCatUuid())) {
+				throw new AssertionError("P5-D: Nest 1 GUI must match Board GUI (Mine)! sync=" + nm.syncData());
+			}
+			mc.player.closeContainer();
+		});
+		context.waitTicks(2);
+
+		// Real click "出发" on Board GUI Row 0 -> dispatches the EXACT displayed cat (Mine), leaving OtherOwner untouched!
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(p5dBoardPos), Direction.NORTH, p5dBoardPos, false)));
+		context.waitForScreen(DispatchBoardScreen.class);
+		context.waitTicks(2);
+		context.clickScreenButton("laowu.nest.btn.dispatch");
+		context.waitTicks(4);
+		context.runOnClient(mc -> mc.player.closeContainer());
+		context.waitTicks(2);
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			CatNestBlockEntity n1 = (CatNestBlockEntity) level.getBlockEntity(p5dNest1);
+			if (!n1.isAwaitingDeparture() || !p5dCats[0].getUUID().equals(n1.getBoundCatUuid())
+				|| n1.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 1) {
+				throw new AssertionError("P5-D: Real click on Row 0 failed to dispatch displayed Mine! bound="
+					+ n1.getBoundCatUuid() + ", food=" + n1.getItem(CatNestBlockEntity.SLOT_FOOD).getCount());
+			}
+			if (((LaowuCatAccess) p5dCats[1]).laowu$getBoundNestPos() != null
+				|| ((LaowuCatAccess) p5dCats[1]).laowu$isDeparting()) {
+				throw new AssertionError("P5-D: OtherOwner cat was illegally touched during Mine dispatch!");
+			}
+			// Reset Nest 1 back to unbound with 2 bread for Part 2 (dynamic TOCTOU stale-UUID guard!)
+			n1.recallEarly(player);
+			n1.unbindCat();
+			p5dCats[0].setPos(p5dNest1.getX() + 0.4, p5dNest1.getY(), p5dNest1.getZ() + 0.9);
+			p5dCats[0].setOrderedToSit(true);
+
+			Cat backup = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			backup.tame(player);
+			backup.setCustomName(Component.literal("MineBackup"));
+			backup.setPos(p5dNest1.getX() + 2.0, p5dNest1.getY(), p5dNest1.getZ() + 2.0);
+			backup.setOrderedToSit(true);
+			level.addFreshEntity(backup);
+			p5dCats[2] = backup;
+			p5dUuids[2] = backup.getUUID().toString();
+		});
+		context.waitTicks(6);
+
+		// Part 2: Dynamic TOCTOU stale-UUID guard — open Board (shows Mine), move Mine away so MineBackup becomes eligible,
+		// send stale click payload carrying Mine's UUID -> MUST REFUSE (0 food lost, MineBackup NOT dispatched) & refresh GUI!
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(p5dBoardPos), Direction.NORTH, p5dBoardPos, false)));
+		context.waitForScreen(DispatchBoardScreen.class);
+		context.waitTicks(2);
+		context.runOnClient(mc -> {
+			DispatchBoardMenu bm = (DispatchBoardMenu) mc.player.containerMenu;
+			BoardNestEntry e0 = bm.syncData().entries().getFirst();
+			if (!p5dUuids[0].equals(e0.targetCatUuid())) {
+				throw new AssertionError("P5-D(TOCTOU): Expected Mine before reallocation, got " + e0);
+			}
+		});
+		singleplayer.getServer().runOnServer(server -> {
+			// Dynamically relocate Mine far out of range while client still holds Mine's UUID
+			p5dCats[0].setPos(p5dNest1.getX() + 24.0, p5dNest1.getY(), p5dNest1.getZ() + 24.0);
+		});
+		// Immediately send stale Board dispatch packet targeting Mine (and stale Nest packet targeting OtherOwner)
+		context.runOnClient(mc -> {
+			ClientPlayNetworking.send(new LaowuNetworking.BoardActionPayload(
+				p5dBoardPos, p5dNest1, LaowuNetworking.BOARD_REMOTE_DISPATCH, ExpeditionTerrain.LOWLAND.id(), p5dUuids[0]
+			));
+			ClientPlayNetworking.send(new LaowuNetworking.NestActionPayload(
+				p5dNest1, LaowuNetworking.ACTION_DISPATCH, ExpeditionTerrain.LOWLAND.id(), p5dUuids[1]
+			));
+		});
+		context.waitTicks(4);
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			CatNestBlockEntity n1 = (CatNestBlockEntity) level.getBlockEntity(p5dNest1);
+			if (n1.isAwaitingDeparture() || n1.isExpeditionActive() || n1.getBoundCatUuid() != null
+				|| n1.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 2
+				|| ((LaowuCatAccess) p5dCats[2]).laowu$isDeparting()) {
+				throw new AssertionError("P5-D(TOCTOU): Stale-UUID dispatch silently swapped cat or consumed food! bound="
+					+ n1.getBoundCatUuid() + ", food=" + n1.getItem(CatNestBlockEntity.SLOT_FOOD).getCount());
+			}
+		});
+		// Verify open Board GUI immediately received refreshed snapshot showing MineBackup!
+		context.runOnClient(mc -> {
+			DispatchBoardMenu bm = (DispatchBoardMenu) mc.player.containerMenu;
+			BoardNestEntry e0 = bm.syncData().entries().getFirst();
+			if (!"MineBackup".equals(e0.catName()) || !p5dUuids[2].equals(e0.targetCatUuid()) || !e0.dispatchable()) {
+				throw new AssertionError("P5-D(TOCTOU): Open Board GUI did not refresh to MineBackup after stale refusal! e0=" + e0);
+			}
+		});
+		// Now click the refreshed button -> MUST dispatch MineBackup cleanly!
+		context.clickScreenButton("laowu.nest.btn.dispatch");
+		context.waitTicks(4);
+		context.runOnClient(mc -> mc.player.closeContainer());
+		context.waitTicks(2);
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			CatNestBlockEntity n1 = (CatNestBlockEntity) level.getBlockEntity(p5dNest1);
+			if (!n1.isAwaitingDeparture() || !p5dCats[2].getUUID().equals(n1.getBoundCatUuid())
+				|| n1.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 1) {
+				throw new AssertionError("P5-D(TOCTOU): Refreshed Board click did not dispatch MineBackup! bound="
+					+ n1.getBoundCatUuid() + ", food=" + n1.getItem(CatNestBlockEntity.SLOT_FOOD).getCount());
+			}
+			n1.recallEarly(player);
+			n1.unbindCat();
+
+			// Part 3: Bind OtherOwner directly to Nest 1 -> BOTH Board GUI & Nest 1 GUI must mark ownedByOtherPlayer=true & non-dispatchable!
+			n1.bindCat(p5dCats[1]);
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(p5dBoardPos);
+			board.refreshAndSync(level);
+		});
+		context.waitTicks(4);
+
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(p5dBoardPos), Direction.NORTH, p5dBoardPos, false)));
+		context.waitForScreen(DispatchBoardScreen.class);
+		context.waitTicks(2);
+		context.runOnClient(mc -> {
+			DispatchBoardMenu bm = (DispatchBoardMenu) mc.player.containerMenu;
+			BoardNestEntry e0 = bm.syncData().entries().getFirst();
+			if (!e0.boundCat() || !"OtherOwner".equals(e0.catName()) || !e0.ownedByOtherPlayer()
+				|| e0.dispatchable() || !e0.targetCatUuid().isEmpty()) {
+				throw new AssertionError("P5-D(boundOther): Board GUI failed to lock other-owner bound nest! e0=" + e0);
+			}
+			mc.player.closeContainer();
+		});
+		context.waitTicks(2);
+
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(p5dNest1), Direction.UP, p5dNest1, false)));
+		context.waitForScreen(CatNestScreen.class);
+		context.waitTicks(2);
+		context.runOnClient(mc -> {
+			CatNestMenu nm = (CatNestMenu) mc.player.containerMenu;
+			if (!nm.syncData().hasBoundAdult() || !"OtherOwner".equals(nm.syncData().catName())
+				|| !nm.syncData().ownedByOtherPlayer() || nm.syncData().hasCandidateCat()
+				|| !nm.syncData().targetCatUuid().isEmpty()) {
+				throw new AssertionError("P5-D(boundOther): Nest GUI failed to lock other-owner bound nest! sync=" + nm.syncData());
+			}
+			mc.player.closeContainer();
+		});
+		context.waitTicks(2);
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			CatNestBlockEntity n1 = (CatNestBlockEntity) level.getBlockEntity(p5dNest1);
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(p5dBoardPos);
+			if (board.remoteDispatch(player, p5dNest1, ExpeditionTerrain.LOWLAND.id())
+				|| n1.tryStartExpedition(player, ExpeditionTerrain.LOWLAND)
+				|| n1.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 2) {
+				throw new AssertionError("P5-D(boundOther): Other-owner bound nest illegally dispatched!");
+			}
+			for (Cat c : p5dCats) {
+				if (c != null && c.isAlive()) c.discard();
+			}
+			level.setBlock(p5dNest1, Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(p5dNest2, Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(p5dBoardPos, Blocks.AIR.defaultBlockState(), 3);
 		});
 		context.waitTicks(2);
 	}

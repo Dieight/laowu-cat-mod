@@ -237,4 +237,32 @@ class CombatEvaluatorAndV110Test {
 		);
 		assertTrue(farMatch.isEmpty());
 	}
+
+	@Test
+	void catNestMatcherEnforcesExactSphericalRangesIncludingDiagonals() {
+		BlockPos nest = new BlockPos(0, -60, 3); // center = (0.5, -59.5, 3.5)
+		java.util.UUID cat = java.util.UUID.fromString("00000000-0000-0000-0000-000000000099");
+
+		// Exact P5-C diagonal boundary: dx=9.3, dy=-0.5, dz=9.3 -> distSqr=173.23 > 110.25 (10.5^2) => MUST be out of range!
+		assertFalse(CatNestMatcher.isUnboundInRange(nest, 9.8, -60.0, 12.8),
+			"Diagonal (9.8, -60, 12.8) from (0, -60, 3) has distSqr=173.23 and must be outside 10.5m unbound sphere");
+		assertTrue(CatNestMatcher.matchOneToOne(
+			List.of(new CatNestMatcher.UnboundNestSlot(nest, true)),
+			List.of(new CatNestMatcher.UnboundCatCandidate(cat, 9.8, -60.0, 12.8))
+		).isEmpty(), "matchOneToOne must reject diagonal cat outside canonical 10.5m sphere");
+
+		// Diagonal inside 10.5m sphere: dx=7.0, dy=-0.5, dz=7.0 -> distSqr=98.25 <= 110.25 => MUST match!
+		assertTrue(CatNestMatcher.isUnboundInRange(nest, 7.5, -60.0, 10.5));
+		assertEquals(cat, CatNestMatcher.matchOneToOne(
+			List.of(new CatNestMatcher.UnboundNestSlot(nest, true)),
+			List.of(new CatNestMatcher.UnboundCatCandidate(cat, 7.5, -60.0, 10.5))
+		).get(nest));
+
+		// Vertical guard: |dy| = 6.0 > 5.5 must be rejected even when 3D distSqr=36 <= 110.25
+		assertFalse(CatNestMatcher.isUnboundInRange(nest, 0.5, -53.5, 3.5));
+
+		// Bound 16.0m sphere check (256.0 sqr)
+		assertTrue(CatNestMatcher.isBoundInRange(nest, 16.0, -59.5, 3.5));
+		assertFalse(CatNestMatcher.isBoundInRange(nest, 17.0, -59.5, 3.5));
+	}
 }

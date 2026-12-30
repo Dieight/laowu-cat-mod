@@ -72,8 +72,9 @@ public final class CatNestScreen extends AbstractContainerScreen<CatNestMenu> {
 			b -> {
 				boolean busy = this.menu.isExpeditionActive() || this.menu.isAwaitingDeparture();
 				int action = busy ? LaowuNetworking.ACTION_RECALL : LaowuNetworking.ACTION_DISPATCH;
+				String expectedUuid = busy ? "" : this.menu.syncData().targetCatUuid();
 				ClientPlayNetworking.send(new LaowuNetworking.NestActionPayload(
-					this.menu.syncData().pos(), action, this.selectedTerrainId
+					this.menu.syncData().pos(), action, this.selectedTerrainId, expectedUuid
 				));
 			}
 		).bounds(this.leftPos + 198, this.topPos + 36, 39, 18).build());
@@ -111,7 +112,7 @@ public final class CatNestScreen extends AbstractContainerScreen<CatNestMenu> {
 			} else {
 				this.actionButton.setMessage(Component.translatable("laowu.nest.btn.dispatch"));
 				boolean hasFood = FoodBonusRegistry.isAcceptedExpeditionFood(this.menu.getFoodStack());
-				this.actionButton.active = data.hasCandidateCat() && hasFood;
+				this.actionButton.active = data.hasCandidateCat() && !data.targetCatUuid().isEmpty() && hasFood;
 			}
 		}
 	}
@@ -214,7 +215,10 @@ public final class CatNestScreen extends AbstractContainerScreen<CatNestMenu> {
 		} else if (data.boundKittenCount() > 0) {
 			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.status.kitten_nursery").getString(), 122), 12, 38, 0xFF7B4874, false);
 		} else if (data.hasBoundAdult() && !data.hasCandidateCat()) {
-			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.status.bound_unavailable").getString(), 122), 12, 38, 0xFF7A5636, false);
+			String key = data.ownedByOtherPlayer()
+				? "laowu.nest.status.other_owner"
+				: "laowu.nest.status.bound_unavailable";
+			graphics.text(this.font, trimToWidth(Component.translatable(key).getString(), 122), 12, 38, 0xFF7A5636, false);
 		} else if (!data.hasCandidateCat()) {
 			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.status.empty_nest").getString(), 122), 12, 38, 0xFF6B5D50, false);
 		} else {

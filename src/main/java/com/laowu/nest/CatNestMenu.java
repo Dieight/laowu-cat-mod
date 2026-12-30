@@ -206,11 +206,13 @@ public final class CatNestMenu extends AbstractContainerMenu {
 				this.candidateRefreshTicker = 0;
 				nest.refreshCandidateCat(sp);
 			}
-			CatNestSyncData current = nest.createSyncData();
+			CatNestSyncData current = nest.createSyncData(sp);
 			if (this.lastBroadcastSyncData == null
 				|| current.hasCandidateCat() != this.lastBroadcastSyncData.hasCandidateCat()
 				|| current.hasBoundAdult() != this.lastBroadcastSyncData.hasBoundAdult()
 				|| current.boundKittenCount() != this.lastBroadcastSyncData.boundKittenCount()
+				|| current.ownedByOtherPlayer() != this.lastBroadcastSyncData.ownedByOtherPlayer()
+				|| !Objects.equals(current.targetCatUuid(), this.lastBroadcastSyncData.targetCatUuid())
 				|| !Objects.equals(current.catName(), this.lastBroadcastSyncData.catName())
 				|| !Objects.equals(current.temperamentKey(), this.lastBroadcastSyncData.temperamentKey())
 				|| !Objects.equals(current.lastDiarySummary(), this.lastBroadcastSyncData.lastDiarySummary())) {

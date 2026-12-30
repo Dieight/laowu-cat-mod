@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import net.minecraft.world.entity.animal.feline.Cat;
 import net.fabricmc.fabric.api.menu.v1.ExtendedMenuProvider;
 import net.minecraft.core.BlockPos;
@@ -99,26 +100,7 @@ public final class DispatchBoardBlockEntity extends BlockEntity implements Exten
 	}
 
 	public void refreshAndSync(ServerLevel serverLevel) {
-		// Pre-collect loaded Cat Nests and run ONE globally deduplicated 1-to-1 unbound cat match
-		// so extra empty nests NEVER clone the same unbound cat when Cat Nests outnumber cats!
-		List<CatNestBlockEntity> loadedNests = new ArrayList<>(this.boundNests.size());
-		for (BlockPos pos : this.boundNests) {
-			if (serverLevel.isLoaded(pos) && serverLevel.getBlockEntity(pos) instanceof CatNestBlockEntity nest) {
-				loadedNests.add(nest);
-			}
-		}
-		Map<BlockPos, Cat> unboundMatches = CatNestBlockEntity.matchUnboundNestsToCats(serverLevel, loadedNests, null);
-
-		List<BoardNestEntry> fresh = new ArrayList<>(this.boundNests.size());
-		for (BlockPos pos : this.boundNests) {
-			if (!serverLevel.isLoaded(pos)) {
-				fresh.add(BoardNestEntry.unloaded(pos, false));
-			} else if (serverLevel.getBlockEntity(pos) instanceof CatNestBlockEntity nest) {
-				fresh.add(nest.createBoardEntry(serverLevel, unboundMatches.get(pos)));
-			} else {
-				fresh.add(BoardNestEntry.unloaded(pos, true));
-			}
-		}
+		List<BoardNestEntry> fresh = buildEntries(serverLevel, null);
 		if (this.forceWorldSync || !fresh.equals(this.cachedSummaries)) {
 			this.forceWorldSync = false;
 			this.cachedSummaries.clear();
@@ -127,6 +109,38 @@ public final class DispatchBoardBlockEntity extends BlockEntity implements Exten
 			BlockState state = this.getBlockState();
 			serverLevel.sendBlockUpdated(this.worldPosition, state, state, 3);
 		}
+	}
+
+	/**
+	 * Builds live board entries using ONE globally deduplicated 1-to-1 unbound cat match:
+	 * - {@code viewerUuid == null}: shared in-world sign readout ({@link #cachedSummaries})
+	 * - {@code viewerUuid != null}: per-player management GUI snapshot strictly matching the player's
+	 *   own dispatchable cats (100% consistent with Cat Nest GUI and actual remote dispatch execution!)
+	 */
+	private List<BoardNestEntry> buildEntries(ServerLevel serverLevel, @Nullable UUID viewerUuid) {
+		List<CatNestBlockEntity> loadedNests = new ArrayList<>(this.boundNests.size());
+		for (BlockPos pos : this.boundNests) {
+			if (serverLevel.isLoaded(pos) && serverLevel.getBlockEntity(pos) instanceof CatNestBlockEntity nest) {
+				loadedNests.add(nest);
+			}
+		}
+		Map<BlockPos, Cat> unboundMatches = CatNestBlockEntity.matchUnboundNestsToCats(serverLevel, loadedNests, viewerUuid);
+
+		List<BoardNestEntry> fresh = new ArrayList<>(this.boundNests.size());
+		for (BlockPos pos : this.boundNests) {
+			if (!serverLevel.isLoaded(pos)) {
+				fresh.add(BoardNestEntry.unloaded(pos, false));
+			} else if (serverLevel.getBlockEntity(pos) instanceof CatNestBlockEntity nest) {
+				fresh.add(nest.createBoardEntry(serverLevel, unboundMatches.get(pos), viewerUuid));
+			} else {
+				fresh.add(BoardNestEntry.unloaded(pos, true));
+			}
+		}
+		return fresh;
+	}
+
+	public DispatchBoardSyncData createSyncDataForPlayer(ServerLevel serverLevel, ServerPlayer viewer) {
+		return new DispatchBoardSyncData(this.worldPosition, List.copyOf(buildEntries(serverLevel, viewer.getUUID())));
 	}
 
 	public boolean remoteSelectTerrain(ServerPlayer player, BlockPos nestPos, int terrainId) {
@@ -142,11 +156,15 @@ public final class DispatchBoardBlockEntity extends BlockEntity implements Exten
 	}
 
 	public boolean remoteDispatch(ServerPlayer player, BlockPos nestPos, int terrainId) {
+		return remoteDispatch(player, nestPos, terrainId, null);
+	}
+
+	public boolean remoteDispatch(ServerPlayer player, BlockPos nestPos, int terrainId, @Nullable UUID expectedCatUuid) {
 		if (!this.boundNests.contains(nestPos) || !(this.level instanceof ServerLevel serverLevel)) {
 			return false;
 		}
 		if (serverLevel.isLoaded(nestPos) && serverLevel.getBlockEntity(nestPos) instanceof CatNestBlockEntity nest) {
-			boolean ok = nest.tryStartExpedition(player, ExpeditionTerrain.byId(terrainId));
+			boolean ok = nest.tryStartExpedition(player, ExpeditionTerrain.byId(terrainId), expectedCatUuid);
 			refreshAndSync(serverLevel);
 			return ok;
 		}
@@ -229,12 +247,16 @@ public final class DispatchBoardBlockEntity extends BlockEntity implements Exten
 	public DispatchBoardSyncData getScreenOpeningData(ServerPlayer player) {
 		if (this.level instanceof ServerLevel serverLevel) {
 			refreshAndSync(serverLevel);
+			return createSyncDataForPlayer(serverLevel, player);
 		}
 		return createSyncData();
 	}
 
 	@Override
 	public AbstractContainerMenu createMenu(int syncId, Inventory playerInv, Player player) {
-		return new DispatchBoardMenu(syncId, playerInv, this, createSyncData());
+		DispatchBoardSyncData openData = (player instanceof ServerPlayer sp && this.level instanceof ServerLevel sl)
+			? createSyncDataForPlayer(sl, sp)
+			: createSyncData();
+		return new DispatchBoardMenu(syncId, playerInv, this, openData);
 	}
 }
