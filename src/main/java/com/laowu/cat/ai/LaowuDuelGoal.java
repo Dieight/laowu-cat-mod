@@ -367,30 +367,36 @@ public final class LaowuDuelGoal extends Goal {
 			return false;
 		}
 		Cat rival = rivals.get(cat.getRandom().nextInt(rivals.size()));
+		UUID myOwner = cat.getOwnerReference() != null ? cat.getOwnerReference().getUUID() : null;
+		UUID oppOwner = rival.getOwnerReference() != null ? rival.getOwnerReference().getUUID() : null;
+		boolean sameOwner = cat.isTame() && rival.isTame() && myOwner != null && Objects.equals(myOwner, oppOwner);
+		double heightDelta = cat.getY() - rival.getY();
 		LaowuCombatEvaluator.Assessment eval = evaluateAgainst(cat, rival, true);
 
+		// Unified same-owner peace policy BEFORE any spontaneous retreat, hiss, or duel roll:
+		// Same-owner housecats on level ground live peacefully without random hissing, fleeing, or brawling;
+		// only extreme XM cats perched clearly above (>= 1.2 blocks) may rarely assert dominance!
+		if (sameOwner && !LaowuTemperament.canSameOwnerCatsHissCasually(selfLaowu, heightDelta)) {
+			return false;
+		}
+
 		if (eval.decision() == LaowuCombatEvaluator.TacticalDecision.RETREAT) {
-			access.laowu$performHiss(rival, false);
-			access.laowu$triggerRetreat(rival, 45);
+			if (!sameOwner && access.laowu$getHissCooldown() <= 0) {
+				access.laowu$performHiss(rival, false);
+				access.laowu$triggerRetreat(rival, 45);
+			}
 			return false;
 		}
 
 		// Owner-aware spontaneous duel probability: same-owner cats rarely brawl; different-owner & wild strays brawl readily!
-		UUID myOwner = cat.getOwnerReference() != null ? cat.getOwnerReference().getUUID() : null;
-		UUID oppOwner = rival.getOwnerReference() != null ? rival.getOwnerReference().getUUID() : null;
-		boolean sameOwner = cat.isTame() && rival.isTame() && myOwner != null && Objects.equals(myOwner, oppOwner);
 		int oppLaowu = ((LaowuCatAccess) rival).laowu$getLaowuValue();
 		float chance = LaowuCombatEvaluator.spontaneousDuelChance(cat.isTame(), rival.isTame(), sameOwner, selfLaowu, oppLaowu);
 
-		// Calm same-owner housemates won't start brawls unless pushed by high ground or extreme XM
-		if (sameOwner && selfLaowu < 72 && eval.heightFactor() < 0.14F) {
-			return false;
-		}
 		if (!sameOwner && selfLaowu < 42 && eval.heightFactor() < 0.14F) {
 			return false;
 		}
 		if (eval.advantageScore() < 0.02F) {
-			if (access.laowu$getHissCooldown() <= 0 && cat.getRandom().nextFloat() < 0.35F) {
+			if (!sameOwner && access.laowu$getHissCooldown() <= 0 && cat.getRandom().nextFloat() < 0.18F) {
 				access.laowu$performHiss(rival, false);
 			}
 			return false;

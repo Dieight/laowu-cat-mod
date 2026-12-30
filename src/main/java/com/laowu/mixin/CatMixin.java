@@ -147,9 +147,13 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 	// v1.2.3 signature "老吴撼地掌" (bluff-charge -> hard brake -> double-paw ground slam shockwave)
 	@Unique
+	private int laowu$duelSessionId;
+	@Unique
 	private int laowu$earthSlamImpactTicks;
 	@Unique
 	private boolean laowu$earthSlamInDuel;
+	@Unique
+	private int laowu$earthSlamDuelSessionId;
 	@Unique
 	@Nullable
 	private UUID laowu$earthSlamTargetUuid;
@@ -383,12 +387,13 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 				}
 			}
 
-			// Delayed "老吴撼地掌" brake & double-paw earth slam impact execution
+			// Delayed "老吴撼地掌" brake & double-paw earth slam impact execution (strictly bound to live duel & eligible target!)
 			if (this.laowu$earthSlamImpactTicks > 0 && this.level() instanceof ServerLevel serverLevel) {
 				if (this.laowu$isCarried() || this.isOrderedToSit() || this.laowu$isDeparting()
-					|| this.laowu$getActionState() != LaowuActionState.EARTH_SLAM) {
-					this.laowu$earthSlamImpactTicks = 0;
-					this.laowu$earthSlamTargetUuid = null;
+					|| this.laowu$getRetreatTicks() > 0
+					|| this.laowu$getActionState() != LaowuActionState.EARTH_SLAM
+					|| (this.laowu$earthSlamInDuel && !laowu$isDuelEarthSlamStillValid(serverLevel, self))) {
+					laowu$cancelPendingEarthSlam();
 				} else {
 					this.laowu$earthSlamImpactTicks--;
 					if (this.laowu$earthSlamImpactTicks == 6) {
@@ -907,6 +912,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		if (this.isBaby() || this.laowu$isCarried()) {
 			return;
 		}
+		laowu$cancelPendingEarthSlam();
 		this.laowu$endCatDuel(false);
 		this.laowu$setRestingInNest(false);
 		this.laowu$setBoundNestPos(nestPos);
@@ -975,10 +981,33 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 	@Override
 	public void laowu$performEarthSlam(@Nullable LivingEntity target, boolean catDuel) {
+		if (this.laowu$isCarried() || this.isOrderedToSit() || this.laowu$isDeparting()) {
+			return;
+		}
+		if (catDuel) {
+			if (!this.laowu$isInDuel() || this.laowu$duelOpponentUuid == null) {
+				return;
+			}
+			if (target instanceof Cat targetCat && !this.laowu$duelOpponentUuid.equals(targetCat.getUUID())) {
+				return;
+			}
+			if (this.level() instanceof ServerLevel sl) {
+				Entity oppEnt = sl.getEntity(this.laowu$duelOpponentUuid);
+				if (!(oppEnt instanceof Cat opp) || !opp.isAlive() || opp.isPassenger() || opp.isOrderedToSit()
+					|| ((LaowuCatAccess) opp).laowu$isCarried() || ((LaowuCatAccess) opp).laowu$isDeparting()
+					|| !((LaowuCatAccess) opp).laowu$isInDuel()
+					|| !this.getUUID().equals(((LaowuCatAccess) opp).laowu$getDuelOpponentUuid())) {
+					return;
+				}
+			}
+		}
 		this.laowu$startAction(LaowuActionState.EARTH_SLAM, LaowuActionState.EARTH_SLAM.defaultDurationTicks());
 		this.laowu$earthSlamImpactTicks = 13; // exact double-paw ground slam frame (~50% of 26t action)
 		this.laowu$earthSlamInDuel = catDuel;
-		this.laowu$earthSlamTargetUuid = target != null ? target.getUUID() : null;
+		this.laowu$earthSlamDuelSessionId = catDuel ? this.laowu$duelSessionId : 0;
+		this.laowu$earthSlamTargetUuid = catDuel
+			? this.laowu$duelOpponentUuid
+			: (target != null ? target.getUUID() : null);
 		this.getNavigation().stop();
 
 		// Phase 1: sudden cougar-style bluff-charge burst toward opponent!
@@ -1002,7 +1031,45 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	}
 
 	@Unique
+	private void laowu$cancelPendingEarthSlam() {
+		this.laowu$earthSlamImpactTicks = 0;
+		this.laowu$earthSlamInDuel = false;
+		this.laowu$earthSlamDuelSessionId = 0;
+		this.laowu$earthSlamTargetUuid = null;
+		if (this.laowu$getActionState() == LaowuActionState.EARTH_SLAM) {
+			this.entityData.set(LAOWU_ACTION, LaowuActionState.IDLE.id());
+			this.entityData.set(LAOWU_ACTION_TICKS, 0);
+			this.entityData.set(LAOWU_ACTION_DURATION, 0);
+		}
+	}
+
+	@Unique
+	private boolean laowu$isDuelEarthSlamStillValid(ServerLevel serverLevel, Cat self) {
+		if (!this.laowu$isInDuel()
+			|| this.laowu$duelSessionId != this.laowu$earthSlamDuelSessionId
+			|| this.laowu$duelOpponentUuid == null
+			|| !this.laowu$duelOpponentUuid.equals(this.laowu$earthSlamTargetUuid)) {
+			return false;
+		}
+		Entity oppEnt = serverLevel.getEntity(this.laowu$duelOpponentUuid);
+		if (!(oppEnt instanceof Cat opp) || !opp.isAlive() || opp.isPassenger() || opp.isOrderedToSit()) {
+			return false;
+		}
+		LaowuCatAccess oppAcc = (LaowuCatAccess) opp;
+		return !oppAcc.laowu$isCarried()
+			&& !oppAcc.laowu$isDeparting()
+			&& !oppAcc.laowu$isRestingInNest()
+			&& oppAcc.laowu$isInDuel()
+			&& self.getUUID().equals(oppAcc.laowu$getDuelOpponentUuid());
+	}
+
+	@Unique
 	private void laowu$executeEarthSlamImpact(ServerLevel serverLevel, Cat self) {
+		if (this.laowu$earthSlamInDuel && !laowu$isDuelEarthSlamStillValid(serverLevel, self)) {
+			laowu$cancelPendingEarthSlam();
+			return;
+		}
+
 		int laowu = this.laowu$getLaowuValue();
 		Vec3 look = this.getLookAngle();
 		double lh = Math.max(0.05, Math.hypot(look.x, look.z));
@@ -1034,11 +1101,16 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 			}
 		}
 
-		// Shockwave impact against opponent(s) within 2.8 blocks
+		// Shockwave impact against opponent(s) within 3.5 blocks of front-paw slam center
 		if (this.laowu$earthSlamInDuel) {
-			UUID oppId = this.laowu$duelOpponentUuid != null ? this.laowu$duelOpponentUuid : this.laowu$earthSlamTargetUuid;
+			UUID oppId = this.laowu$duelOpponentUuid;
 			if (oppId != null && serverLevel.getEntity(oppId) instanceof Cat opponent && opponent.isAlive()
-				&& self.distanceToSqr(opponent) <= 9.0) {
+				&& !opponent.isPassenger() && !opponent.isOrderedToSit()
+				&& !((LaowuCatAccess) opponent).laowu$isCarried()
+				&& !((LaowuCatAccess) opponent).laowu$isDeparting()
+				&& ((LaowuCatAccess) opponent).laowu$isInDuel()
+				&& self.getUUID().equals(((LaowuCatAccess) opponent).laowu$getDuelOpponentUuid())
+				&& opponent.distanceToSqr(impactX, impactY, impactZ) <= 12.25) {
 				float raw = 1.25F + (laowu / 100.0F) * 1.00F; // balanced heavy duel shockwave (1.25..2.25)
 				float safeDmg = LaowuCombatEvaluator.clampNonLethalDuelDamage(
 					opponent.getHealth(), opponent.getMaxHealth(), opponent.isTame(), raw);
@@ -1069,10 +1141,12 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 			LivingEntity explicitTarget = this.laowu$earthSlamTargetUuid != null
 				&& serverLevel.getEntity(this.laowu$earthSlamTargetUuid) instanceof LivingEntity lv ? lv : null;
 			List<LivingEntity> victims = serverLevel.getEntitiesOfClass(LivingEntity.class, area, e ->
-				e != self && e.isAlive() && !e.isSpectator()
+				e != self && e.isAlive() && !e.isSpectator() && !e.isPassenger()
 					&& !(e instanceof Cat)
 					&& !(e instanceof Player)
-					&& (e instanceof Enemy || e == explicitTarget || e == this.getTarget())
+					&& (e instanceof Enemy
+						|| e == this.getTarget()
+						|| (e == explicitTarget && (this.getTarget() == null || this.getTarget() == explicitTarget)))
 			);
 			float slamDmg = (1.5F + LaowuTemperament.meleeDamageBonus(laowu)) * 1.25F;
 			for (LivingEntity victim : victims) {
@@ -1088,6 +1162,8 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 				}
 			}
 		}
+		this.laowu$earthSlamInDuel = false;
+		this.laowu$earthSlamDuelSessionId = 0;
 		this.laowu$earthSlamTargetUuid = null;
 	}
 
@@ -1147,11 +1223,13 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 			&& (this.laowu$duelOpponentUuid == null || !this.laowu$duelOpponentUuid.equals(opponent.getUUID()))) {
 			return;
 		}
+		laowu$cancelPendingEarthSlam();
 		this.setTarget(null);
 		this.setLastHurtByMob(null);
 		this.laowu$retreatTicks = 0;
 		this.laowu$retreatThreat = null;
 		this.laowu$restingInNest = false;
+		this.laowu$duelSessionId++;
 		this.laowu$duelOpponentUuid = opponent.getUUID();
 		this.laowu$standoffTicks = Math.max(20, standoffTicks);
 		// Longer total duel ceiling (29s-34s) to accommodate full extended standoff + multi-round exchanges!
@@ -1168,6 +1246,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	@Override
 	public void laowu$endCatDuel(boolean won) {
 		boolean wasDueling = this.laowu$duelOpponentUuid != null;
+		laowu$cancelPendingEarthSlam();
 		this.laowu$duelOpponentUuid = null;
 		this.laowu$duelTicksRemaining = 0;
 		this.laowu$standoffTicks = 0;
@@ -1347,6 +1426,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	public void laowu$setCarrierId(int entityId) {
 		this.entityData.set(LAOWU_CARRIER_ID, entityId);
 		if (entityId >= 0) {
+			laowu$cancelPendingEarthSlam();
 			// Record whether THIS mod disabled gravity so we never clobber a legitimate vanilla NoGravity cat!
 			if (!this.laowu$gravityDisabledByCarry && !this.isNoGravity()) {
 				this.setNoGravity(true);

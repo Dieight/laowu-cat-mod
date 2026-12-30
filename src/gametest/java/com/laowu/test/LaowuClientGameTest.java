@@ -2237,6 +2237,199 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			level.setBlock(boardObstaclePos.east().above(), Blocks.AIR.defaultBlockState(), 3);
 		});
 		singleplayer.getServer().runCommand("time set 6000");
+		singleplayer.getServer().runCommand("difficulty peaceful");
+		context.waitTicks(3);
+
+		// ==================== P4-A: v1.2.4 Same-Owner Flat-Ground Peace Regression (#49 Blocker A) ====================
+		// Exact repro: two same-owner tamed cats on flat ground (XM=0 at 60% HP vs XM=100 at 100% HP),
+		// peaceful daytime, close proximity for 240 ticks -> MUST NEVER hiss, retreat, or duel spontaneously!
+		final Cat[] p4Cats = new Cat[2];
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			Cat weakCat = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			Cat strongCat = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			weakCat.tame(player);
+			strongCat.tame(player);
+			weakCat.setPos(base.getX() - 1.0, base.getY(), base.getZ() + 2.5);
+			strongCat.setPos(base.getX() + 1.5, base.getY(), base.getZ() + 2.5);
+			((LaowuCatAccess) weakCat).laowu$setLaowuValue(0);
+			((LaowuCatAccess) strongCat).laowu$setLaowuValue(100);
+			level.addFreshEntity(weakCat);
+			level.addFreshEntity(strongCat);
+			weakCat.setHealth(weakCat.getMaxHealth() * 0.60F);
+			strongCat.setHealth(strongCat.getMaxHealth());
+			((LaowuCatAccess) weakCat).laowu$setHissCooldown(0);
+			((LaowuCatAccess) strongCat).laowu$setHissCooldown(0);
+			p4Cats[0] = weakCat;
+			p4Cats[1] = strongCat;
+		});
+		for (int step = 0; step < 12; step++) {
+			context.waitTicks(20);
+			final int tMark = (step + 1) * 20;
+			singleplayer.getServer().runOnServer(server -> {
+				for (int idx = 0; idx < 2; idx++) {
+					Cat c = p4Cats[idx];
+					LaowuCatAccess acc = (LaowuCatAccess) c;
+					if (acc.laowu$getHissCooldown() > 0 || acc.laowu$getRetreatTicks() > 0
+						|| acc.laowu$isInDuel() || acc.laowu$getActionState() == LaowuActionState.HISS
+						|| acc.laowu$getActionState() == LaowuActionState.FLEE) {
+						throw new AssertionError("P4-A: Flat-ground same-owner housecat #" + idx
+							+ " spontaneously hissed/fled/dueled at t=" + tMark
+							+ "! hissCd=" + acc.laowu$getHissCooldown() + ", retreat=" + acc.laowu$getRetreatTicks()
+							+ ", duel=" + acc.laowu$isInDuel() + ", act=" + acc.laowu$getActionState());
+					}
+				}
+			});
+		}
+
+		// ==================== P4-B: v1.2.4 Delayed EARTH_SLAM Cancellation on Rescue / Duel End (#49 Blocker B) ====================
+		// Exact repro: active forced duel between A and B -> A starts performEarthSlam(B, true) (13t delay) ->
+		// mid-windup player rescues B via tryGrabCat -> A's duel & pending slam MUST cancel immediately with 0 delayed damage!
+		// Also verifies direct endCatDuel mid-windup deals 0 damage, AND valid uninterrupted duel EARTH_SLAM still hits!
+		final float[] bMaxHpRef = new float[1];
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			Cat catA = p4Cats[1]; // XM=100
+			Cat catB = p4Cats[0];
+			((LaowuCatAccess) catB).laowu$setLaowuValue(100);
+			catA.setHealth(catA.getMaxHealth());
+			catB.setHealth(catB.getMaxHealth());
+			bMaxHpRef[0] = catB.getMaxHealth();
+			catA.setPos(base.getX() - 0.5, base.getY(), base.getZ() + 2.5);
+			catB.setPos(base.getX() + 1.4, base.getY(), base.getZ() + 2.5);
+			player.teleportTo(base.getX() + 1.4, base.getY(), base.getZ() + 1.0);
+			((LaowuCatAccess) catA).laowu$startCatDuel(catB, true, 20);
+			((LaowuCatAccess) catB).laowu$startCatDuel(catA, true, 20);
+		});
+		context.waitTicks(50); // let 20t standoff + ~24t jump entry finish cleanly into real Phase-3 combat!
+		singleplayer.getServer().runOnServer(server -> {
+			Cat catA = p4Cats[1];
+			Cat catB = p4Cats[0];
+			catA.setHealth(catA.getMaxHealth());
+			catB.setHealth(catB.getMaxHealth());
+			bMaxHpRef[0] = catB.getMaxHealth(); // capture synced XM=100 max health (24.0)
+			catB.hurtTime = 0;
+			catA.setPos(base.getX() - 0.5, base.getY(), base.getZ() + 2.5);
+			catB.setPos(base.getX() + 1.4, base.getY(), base.getZ() + 2.5);
+			// Launch production EARTH_SLAM windup (13 ticks until impact)
+			((LaowuCatAccess) catA).laowu$performEarthSlam(catB, true);
+			if (((LaowuCatAccess) catA).laowu$getActionState() != LaowuActionState.EARTH_SLAM) {
+				throw new AssertionError("P4-B: Expected catA to enter EARTH_SLAM during active duel!");
+			}
+		});
+		context.waitTicks(4); // mid-windup, 9 ticks before impact!
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			Cat catA = p4Cats[1];
+			Cat catB = p4Cats[0];
+			if (((LaowuCatAccess) catA).laowu$getActionState() != LaowuActionState.EARTH_SLAM) {
+				throw new AssertionError("P4-B: Expected catA to still be in EARTH_SLAM mid-windup before rescue!");
+			}
+			// Rescue catB right beside catA!
+			if (!LaowuCarryHandler.tryGrabCat(player, catB)) {
+				throw new AssertionError("P4-B: Failed to rescue catB into player arms mid-windup!");
+			}
+			if (((LaowuCatAccess) catA).laowu$isInDuel() || ((LaowuCatAccess) catB).laowu$isInDuel()
+				|| ((LaowuCatAccess) catA).laowu$getActionState() == LaowuActionState.EARTH_SLAM) {
+				throw new AssertionError("P4-B: Rescuing catB did not immediately cancel catA's duel & pending EARTH_SLAM! aDuel="
+					+ ((LaowuCatAccess) catA).laowu$isInDuel() + ", aAct=" + ((LaowuCatAccess) catA).laowu$getActionState());
+			}
+		});
+		// Tick 20 ticks past the original 13-tick impact mark while holding catB right next to catA!
+		for (int t = 0; t < 20; t++) {
+			context.waitTicks(1);
+			singleplayer.getServer().runOnServer(server -> {
+				Cat catB = p4Cats[0];
+				if (catB.getHealth() < bMaxHpRef[0] - 0.01F) {
+					throw new AssertionError("P4-B: Rescued carried catB took delayed EARTH_SLAM damage! hp="
+						+ catB.getHealth() + "/" + bMaxHpRef[0]);
+				}
+			});
+		}
+		// Part 2: Direct endCatDuel mid-windup (without pickup) MUST also deal 0 delayed damage!
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			Cat catA = p4Cats[1];
+			Cat catB = p4Cats[0];
+			LaowuCarryHandler.putDownGently(player, base.offset(1, -1, 2));
+			catA.setPos(base.getX() - 0.4, base.getY(), base.getZ() + 2.5);
+			catB.setPos(base.getX() + 1.2, base.getY(), base.getZ() + 2.5);
+			catA.setHealth(catA.getMaxHealth());
+			catB.setHealth(catB.getMaxHealth());
+			((LaowuCatAccess) catA).laowu$startCatDuel(catB, true, 20);
+			((LaowuCatAccess) catB).laowu$startCatDuel(catA, true, 20);
+		});
+		context.waitTicks(50);
+		singleplayer.getServer().runOnServer(server -> {
+			Cat catA = p4Cats[1];
+			Cat catB = p4Cats[0];
+			catA.setHealth(catA.getMaxHealth());
+			catB.setHealth(catB.getMaxHealth());
+			catB.hurtTime = 0;
+			catA.setPos(base.getX() - 0.4, base.getY(), base.getZ() + 2.5);
+			catB.setPos(base.getX() + 1.2, base.getY(), base.getZ() + 2.5);
+			((LaowuCatAccess) catA).laowu$performEarthSlam(catB, true);
+			if (((LaowuCatAccess) catA).laowu$getActionState() != LaowuActionState.EARTH_SLAM) {
+				throw new AssertionError("P4-B(part2): Expected catA to enter EARTH_SLAM!");
+			}
+		});
+		context.waitTicks(4);
+		singleplayer.getServer().runOnServer(server -> {
+			((LaowuCatAccess) p4Cats[1]).laowu$endCatDuel(false);
+			((LaowuCatAccess) p4Cats[0]).laowu$endCatDuel(false);
+		});
+		context.waitTicks(16);
+		singleplayer.getServer().runOnServer(server -> {
+			if (p4Cats[0].getHealth() < bMaxHpRef[0] - 0.01F) {
+				throw new AssertionError("P4-B: Cancelled duel still dealt delayed EARTH_SLAM damage! hp="
+					+ p4Cats[0].getHealth() + "/" + bMaxHpRef[0]);
+			}
+			// Part 3: Uninterrupted valid duel EARTH_SLAM MUST still land damage and obey non-lethal floor!
+			Cat catA = p4Cats[1];
+			Cat catB = p4Cats[0];
+			catA.setPos(base.getX() - 0.4, base.getY(), base.getZ() + 2.5);
+			catB.setPos(base.getX() + 1.2, base.getY(), base.getZ() + 2.5);
+			catA.setHealth(catA.getMaxHealth());
+			catB.setHealth(catB.getMaxHealth());
+			((LaowuCatAccess) catA).laowu$startCatDuel(catB, true, 20);
+			((LaowuCatAccess) catB).laowu$startCatDuel(catA, true, 20);
+		});
+		context.waitTicks(50);
+		singleplayer.getServer().runOnServer(server -> {
+			Cat catA = p4Cats[1];
+			Cat catB = p4Cats[0];
+			catA.setHealth(catA.getMaxHealth());
+			catB.setHealth(catB.getMaxHealth());
+			catB.hurtTime = 0;
+			catA.setPos(base.getX() - 0.4, base.getY(), base.getZ() + 2.5);
+			catB.setPos(base.getX() + 1.2, base.getY(), base.getZ() + 2.5);
+			catB.setDeltaMovement(Vec3.ZERO);
+			catB.getNavigation().stop();
+			// Hold catB in brief CHEW_GUM taunt so it doesn't randomly pounce past catA during the 13t windup
+			((LaowuCatAccess) catB).laowu$playChewGum(catA);
+			((LaowuCatAccess) catA).laowu$performEarthSlam(catB, true);
+			if (((LaowuCatAccess) catA).laowu$getActionState() != LaowuActionState.EARTH_SLAM) {
+				throw new AssertionError("P4-B(part3): Expected catA to enter EARTH_SLAM! aDuel="
+					+ ((LaowuCatAccess) catA).laowu$isInDuel() + ", bDuel=" + ((LaowuCatAccess) catB).laowu$isInDuel());
+			}
+		});
+		context.waitTicks(16);
+		singleplayer.getServer().runOnServer(server -> {
+			Cat catA = p4Cats[1];
+			Cat catB = p4Cats[0];
+			if (catB.getHealth() >= bMaxHpRef[0] - 0.1F || !catB.isAlive()) {
+				throw new AssertionError("P4-B: Valid uninterrupted duel EARTH_SLAM failed to hit opponent! hp="
+					+ catB.getHealth() + "/" + bMaxHpRef[0] + ", dist=" + catA.distanceTo(catB)
+					+ ", aDuel=" + ((LaowuCatAccess) catA).laowu$isInDuel()
+					+ ", bDuel=" + ((LaowuCatAccess) catB).laowu$isInDuel()
+					+ ", aAct=" + ((LaowuCatAccess) catA).laowu$getActionState()
+					+ ", bAct=" + ((LaowuCatAccess) catB).laowu$getActionState());
+			}
+			for (Cat c : p4Cats) {
+				if (c != null && c.isAlive()) c.discard();
+			}
+		});
 		context.waitTicks(2);
 	}
 

@@ -105,11 +105,18 @@ public final class LaowuCarryHandler {
 		if (access.laowu$isDeparting() || access.laowu$isCarried()) {
 			return false;
 		}
-		// Interrupt sit/rest/duel cleanly when picked up
+		// Interrupt sit/rest/duel cleanly when picked up — and immediately end the rival's duel too so any
+		// delayed attack windup (e.g. EARTH_SLAM) against the rescued cat cancels on the exact same tick!
+		java.util.UUID priorDuelOpponent = access.laowu$getDuelOpponentUuid();
 		cat.setOrderedToSit(false);
 		cat.setInSittingPose(false);
 		access.laowu$setRestingInNest(false);
 		access.laowu$endCatDuel(false);
+		if (priorDuelOpponent != null && player.level() instanceof ServerLevel sl
+			&& sl.getEntity(priorDuelOpponent) instanceof Cat rivalCat
+			&& cat.getUUID().equals(((LaowuCatAccess) rivalCat).laowu$getDuelOpponentUuid())) {
+			((LaowuCatAccess) rivalCat).laowu$endCatDuel(false);
+		}
 		cat.setTarget(null);
 		cat.getNavigation().stop();
 
