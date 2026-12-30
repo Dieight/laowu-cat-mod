@@ -1,6 +1,9 @@
 package com.laowu.board;
 
 import com.laowu.LaowuBlocksAndItems;
+import com.laowu.network.LaowuNetworking;
+import java.util.Objects;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -11,9 +14,11 @@ import org.jetbrains.annotations.Nullable;
  * Pure control-panel container menu for the Unified Dispatch Board.
  */
 public final class DispatchBoardMenu extends AbstractContainerMenu {
+	private final Player viewer;
 	@Nullable
 	private final DispatchBoardBlockEntity board;
 	private DispatchBoardSyncData syncData;
+	private DispatchBoardSyncData lastBroadcastSyncData;
 
 	// Client constructor
 	public DispatchBoardMenu(int syncId, Inventory playerInv, DispatchBoardSyncData openData) {
@@ -25,8 +30,23 @@ public final class DispatchBoardMenu extends AbstractContainerMenu {
 		int syncId, Inventory playerInv, @Nullable DispatchBoardBlockEntity board, DispatchBoardSyncData openData
 	) {
 		super(LaowuBlocksAndItems.DISPATCH_BOARD_MENU, syncId);
+		this.viewer = playerInv.player;
 		this.board = board;
 		this.syncData = openData;
+		this.lastBroadcastSyncData = openData;
+	}
+
+	@Override
+	public void broadcastChanges() {
+		super.broadcastChanges();
+		if (this.viewer instanceof ServerPlayer sp && this.board != null) {
+			DispatchBoardSyncData current = this.board.createSyncData();
+			if (!Objects.equals(current, this.lastBroadcastSyncData)) {
+				this.lastBroadcastSyncData = current;
+				this.syncData = current;
+				LaowuNetworking.syncBoardToPlayer(sp, current);
+			}
+		}
 	}
 
 	public DispatchBoardSyncData syncData() {

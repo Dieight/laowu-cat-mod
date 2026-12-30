@@ -2,6 +2,9 @@ package com.laowu.nest;
 
 import com.laowu.LaowuBlocksAndItems;
 import com.laowu.expedition.FoodBonusRegistry;
+import com.laowu.network.LaowuNetworking;
+import java.util.Objects;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
@@ -17,9 +20,11 @@ import net.minecraft.world.item.ItemStack;
  * Slot layout aligns pixel-for-pixel with {@code assets/laowu/textures/gui/cat_nest.png} (248x216).
  */
 public final class CatNestMenu extends AbstractContainerMenu {
+	private final Player viewer;
 	private final Container container;
 	private final ContainerData syncNumbers;
 	private CatNestSyncData syncData;
+	private CatNestSyncData lastBroadcastSyncData;
 
 	// Client constructor (invoked via ExtendedMenuType)
 	public CatNestMenu(int syncId, Inventory playerInv, CatNestSyncData openData) {
@@ -30,8 +35,10 @@ public final class CatNestMenu extends AbstractContainerMenu {
 	public CatNestMenu(int syncId, Inventory playerInv, Container container, CatNestSyncData openData) {
 		super(LaowuBlocksAndItems.CAT_NEST_MENU, syncId);
 		checkContainerSize(container, CatNestBlockEntity.TOTAL_SLOTS);
+		this.viewer = playerInv.player;
 		this.container = container;
 		this.syncData = openData;
+		this.lastBroadcastSyncData = openData;
 
 		if (container instanceof CatNestBlockEntity nest) {
 			this.syncNumbers = new ContainerData() {
@@ -185,6 +192,23 @@ public final class CatNestMenu extends AbstractContainerMenu {
 			slot.setChanged();
 		}
 		return copy;
+	}
+
+	@Override
+	public void broadcastChanges() {
+		super.broadcastChanges();
+		if (this.viewer instanceof ServerPlayer sp && this.container instanceof CatNestBlockEntity nest) {
+			CatNestSyncData current = nest.createSyncData();
+			if (this.lastBroadcastSyncData == null
+				|| current.hasCandidateCat() != this.lastBroadcastSyncData.hasCandidateCat()
+				|| !Objects.equals(current.catName(), this.lastBroadcastSyncData.catName())
+				|| !Objects.equals(current.temperamentKey(), this.lastBroadcastSyncData.temperamentKey())
+				|| !Objects.equals(current.lastDiarySummary(), this.lastBroadcastSyncData.lastDiarySummary())) {
+				this.lastBroadcastSyncData = current;
+				this.syncData = current;
+				LaowuNetworking.syncNestToPlayer(sp, current);
+			}
+		}
 	}
 
 	@Override

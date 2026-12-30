@@ -5,6 +5,7 @@ import com.laowu.cat.LaowuActionState;
 import com.laowu.cat.LaowuCatAccess;
 import com.laowu.cat.LaowuCombatEvaluator;
 import com.laowu.cat.LaowuTemperament;
+import com.laowu.nest.CatNestBlockEntity;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
@@ -73,7 +74,7 @@ public final class LaowuDuelGoal extends Goal {
 		}
 		if (access.laowu$getDuelCooldown() > 0 || cat.getTarget() != null
 			|| access.laowu$isRestingInNest() || access.laowu$getRestDesireTicks() > 0
-			|| (cat.isTame() && access.laowu$getBoundNestPos() != null && cat.level().isDarkOutside())) {
+			|| isProtectedNighttimeHomecat(cat, access)) {
 			return false;
 		}
 		if (--scanCooldown > 0) {
@@ -345,6 +346,8 @@ public final class LaowuDuelGoal extends Goal {
 				&& !otherAcc.laowu$isInDuel()
 				&& !otherAcc.laowu$isBusyInLockedFight()
 				&& !otherAcc.laowu$isRestingInNest()
+				&& otherAcc.laowu$getRestDesireTicks() <= 0
+				&& !isProtectedNighttimeHomecat(other, otherAcc)
 				&& other.getTarget() == null
 				&& otherAcc.laowu$getDuelCooldown() <= 0;
 		});
@@ -448,6 +451,23 @@ public final class LaowuDuelGoal extends Goal {
 			((LaowuCatAccess) opponent).laowu$triggerRetreat(cat, 70);
 			access.laowu$endCatDuel(true);
 		}
+	}
+
+	/**
+	 * Protects tamed housecats with a valid loaded bound Cat Nest during nighttime from spontaneous duels
+	 * on BOTH initiator and opponent sides (whether resting, walking home, or waiting outside a closed route).
+	 * Explicit player-thrown duels & Elder Whisper remain unaffected.
+	 */
+	public static boolean isProtectedNighttimeHomecat(Cat candidate, LaowuCatAccess acc) {
+		if (!candidate.isTame() || !candidate.level().isDarkOutside()) {
+			return false;
+		}
+		BlockPos nestPos = acc.laowu$getBoundNestPos();
+		if (nestPos == null || !candidate.level().isLoaded(nestPos)) {
+			return false;
+		}
+		return candidate.level().getBlockEntity(nestPos) instanceof CatNestBlockEntity nest
+			&& nest.ownsCatOrKitten(candidate);
 	}
 
 	@Nullable

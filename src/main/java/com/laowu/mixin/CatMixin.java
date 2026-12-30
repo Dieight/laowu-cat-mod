@@ -980,6 +980,15 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		if (opponent == (Object) this || this.laowu$isDeparting() || this.isBaby() || this.laowu$isCarried()) {
 			return;
 		}
+		// Belt-and-suspenders protection: spontaneous encounters never drag a nighttime bound housecat into a duel
+		// (explicit thrown duels & Elder Whisper set provokedByWhisper=true and continue working as designed).
+		if (!provokedByWhisper) {
+			Cat self = (Cat) (Object) this;
+			if (LaowuDuelGoal.isProtectedNighttimeHomecat(self, this)
+				|| LaowuDuelGoal.isProtectedNighttimeHomecat(opponent, (LaowuCatAccess) opponent)) {
+				return;
+			}
+		}
 		// Never allow any cat to hijack a participant locked in a single-threaded fight (cat duel OR non-cat combat)!
 		if (this.laowu$isBusyInLockedFight()
 			&& (this.laowu$duelOpponentUuid == null || !this.laowu$duelOpponentUuid.equals(opponent.getUUID()))) {

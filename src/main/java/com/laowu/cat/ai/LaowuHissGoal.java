@@ -116,6 +116,11 @@ public final class LaowuHissGoal extends Goal {
 			boolean rivalCat = false;
 			boolean strangerPlayer = false;
 			if (!hostile && candidate instanceof Cat otherCat) {
+				// Do not interrupt nighttime bound housecats heading to/waiting for their nest with casual cat-vs-cat hisses
+				if (LaowuDuelGoal.isProtectedNighttimeHomecat(cat, access)
+					|| LaowuDuelGoal.isProtectedNighttimeHomecat(otherCat, (LaowuCatAccess) otherCat)) {
+					continue;
+				}
 				// Both wild strays and spicy cats hiss at rival cats!
 				if (laowu >= 58 || !cat.isTame() || (cat.getY() - otherCat.getY() >= 0.8 && laowu >= 40)) {
 					if (cat.distanceToSqr(otherCat) <= 20.25) {

@@ -1893,6 +1893,57 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 					+ board.getCachedSummaries());
 			}
 
+			// P1-C setup: Open CatNestScreen while another authority renames redCat -> MUST push live update to OPEN GUI!
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			player.teleportTo(redNestPos.getX() + 0.5, redNestPos.getY(), redNestPos.getZ() - 1.5);
+			redNest.refreshCandidateCat(player);
+			player.openMenu(redNest);
+		});
+
+		context.waitForScreen(CatNestScreen.class);
+		singleplayer.getServer().runOnServer(server -> {
+			pCats[0].setCustomName(Component.literal("麻薯二号"));
+		});
+		context.waitTicks(10);
+		context.waitForScreen(CatNestScreen.class);
+		context.runOnClient(mc -> {
+			if (!(mc.player.containerMenu instanceof CatNestMenu openNestMenu)
+				|| !"麻薯二号".equals(openNestMenu.syncData().catName())) {
+				throw new AssertionError("P1-C: Open CatNestScreen did not live-sync concurrent rename! catName="
+					+ (mc.player.containerMenu instanceof CatNestMenu m ? m.syncData().catName() : "N/A"));
+			}
+		});
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			player.closeContainer();
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(boardObstaclePos);
+			player.openMenu(board);
+		});
+		context.waitForScreen(DispatchBoardScreen.class);
+		singleplayer.getServer().runOnServer(server -> {
+			pCats[0].setCustomName(Component.literal("麻薯三号"));
+		});
+		context.waitTicks(30);
+		context.waitForScreen(DispatchBoardScreen.class);
+		context.runOnClient(mc -> {
+			if (!(mc.player.containerMenu instanceof DispatchBoardMenu openBoardMenu)
+				|| openBoardMenu.syncData().entries().isEmpty()
+				|| !"麻薯三号".equals(openBoardMenu.syncData().entries().getFirst().catName())) {
+				throw new AssertionError("P1-C: Open DispatchBoardScreen did not live-sync concurrent rename! entries="
+					+ (mc.player.containerMenu instanceof DispatchBoardMenu m ? m.syncData().entries() : "N/A"));
+			}
+		});
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			player.closeContainer();
+			player.teleportTo(base.getX() + 0.5, base.getY(), base.getZ() - 1.5);
+		});
+		context.waitTicks(2);
+
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+
 			// P2-B assertion: nighttime cat cleanly passed floor-level DispatchBoard into its bound Cat Nest!
 			double horizDist = Math.hypot(
 				pCats[0].getX() - (redNestPos.getX() + 0.5),
@@ -1932,7 +1983,9 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 
 		context.waitTicks(110);
 
+		final Cat[] p2Rivals = new Cat[2];
 		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
 			ServerLevel level = server.overworld();
 			double horizDistWall = Math.hypot(
 				pCats[0].getX() - (redNestPos.getX() + 0.5),
@@ -1942,6 +1995,133 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 				throw new AssertionError("P2-C: Nighttime cat failed to route around solid pillar + wall-mounted DispatchBoard! resting="
 					+ ((LaowuCatAccess) pCats[0]).laowu$isRestingInNest() + ", horizDist=" + horizDistWall
 					+ ", catPos=" + pCats[0].position() + ", nestPos=" + redNestPos);
+			}
+
+			// P2-D setup: Exact audit blocker regression!
+			// Build a 3-high sealed oak room around redNestPos (dx in [-1..1], dz in [-1..1] perimeter, height 3).
+			// Place full-HP bound tamed redCat (XM=20) outside the sealed room right beside:
+			//   (1) an untamed feral stray cat (XM=100) 1.2 blocks away, AND
+			//   (2) an other-owner tamed high-XM cat (XM=100) 1.3 blocks away!
+			// Neither wild nor other-owner rival may spontaneously drag redCat into a duel while waiting at night!
+			level.setBlock(boardObstaclePos, Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(boardObstaclePos.above(), Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(boardObstaclePos.north(), Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(boardObstaclePos.east(), Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(boardObstaclePos.east().above(), Blocks.AIR.defaultBlockState(), 3);
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					if (dx == 0 && dz == 0) continue;
+					for (int dy = 0; dy <= 2; dy++) {
+						level.setBlock(redNestPos.offset(dx, dy, dz), Blocks.OAK_PLANKS.defaultBlockState(), 3);
+					}
+				}
+			}
+
+			Cat homeCat = pCats[0];
+			homeCat.setHealth(homeCat.getMaxHealth());
+			((LaowuCatAccess) homeCat).laowu$setLaowuValue(20);
+			((LaowuCatAccess) homeCat).laowu$setRestingInNest(false);
+			homeCat.setPos(redNestPos.getX() + 0.5, redNestPos.getY(), redNestPos.getZ() - 2.4);
+			homeCat.getNavigation().stop();
+
+			Cat wildRival = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			wildRival.setPos(redNestPos.getX() - 0.7, redNestPos.getY(), redNestPos.getZ() - 2.4);
+			((LaowuCatAccess) wildRival).laowu$setLaowuValue(100);
+			level.addFreshEntity(wildRival);
+			p2Rivals[0] = wildRival;
+		});
+		singleplayer.getServer().runCommand("time set 18000");
+
+		// Phase 1 (100 ticks): Adjacent wild untamed cat (XM=100) alone beside waiting homeCat -> MUST NOT drag homeCat into spontaneous duel!
+		for (int step = 0; step < 5; step++) {
+			context.waitTicks(20);
+			final int tickMark = (step + 1) * 20;
+			singleplayer.getServer().runOnServer(server -> {
+				LaowuCatAccess homeAcc = (LaowuCatAccess) pCats[0];
+				if (homeAcc.laowu$isInDuel()) {
+					throw new AssertionError("P2-D(wild): Nighttime bound homecat was spontaneously interrupted into a duel at t="
+						+ tickMark + "! opponent=" + homeAcc.laowu$getDuelOpponentUuid());
+				}
+				if (homeAcc.laowu$isRestingInNest()) {
+					throw new AssertionError("P2-D(wild): Homecat illegally clipped through sealed 3-high wall at t=" + tickMark);
+				}
+			});
+		}
+
+		// Phase 2 (100 ticks): Replace wild rival with an other-owner tamed cat (XM=100) alone beside waiting homeCat -> MUST NOT interrupt!
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = server.overworld();
+			if (p2Rivals[0] != null && p2Rivals[0].isAlive()) {
+				p2Rivals[0].discard();
+			}
+			Cat otherOwnerRival = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			otherOwnerRival.setTame(true, false);
+			otherOwnerRival.setPos(redNestPos.getX() + 1.7, redNestPos.getY(), redNestPos.getZ() - 2.4);
+			((LaowuCatAccess) otherOwnerRival).laowu$setLaowuValue(100);
+			level.addFreshEntity(otherOwnerRival);
+			server.getCommands().performPrefixedCommand(
+				server.createCommandSourceStack().withSuppressedOutput(),
+				"data modify entity " + otherOwnerRival.getStringUUID() + " Owner set value [I;101,202,303,404]"
+			);
+			if (!otherOwnerRival.isTame() || otherOwnerRival.getOwnerReference() == null
+				|| player.getUUID().equals(otherOwnerRival.getOwnerReference().getUUID())) {
+				throw new AssertionError("P2-D: Failed setting distinct other-owner UUID on rival cat!");
+			}
+			p2Rivals[1] = otherOwnerRival;
+		});
+		for (int step = 0; step < 5; step++) {
+			context.waitTicks(20);
+			final int tickMark = (step + 1) * 20;
+			singleplayer.getServer().runOnServer(server -> {
+				LaowuCatAccess homeAcc = (LaowuCatAccess) pCats[0];
+				if (homeAcc.laowu$isInDuel()) {
+					throw new AssertionError("P2-D(otherOwner): Nighttime bound homecat was spontaneously interrupted into a duel at t="
+						+ tickMark + "! opponent=" + homeAcc.laowu$getDuelOpponentUuid());
+				}
+				if (homeAcc.laowu$isRestingInNest()) {
+					throw new AssertionError("P2-D(otherOwner): Homecat illegally clipped through sealed 3-high wall at t=" + tickMark);
+				}
+			});
+		}
+
+		// Phase 3: Open a 1x2 doorway on the north wall of the sealed room -> homeCat MUST recover and settle inside its nest!
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			level.setBlock(redNestPos.north(), Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(redNestPos.north().above(), Blocks.AIR.defaultBlockState(), 3);
+		});
+		context.waitTicks(110);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			LaowuCatAccess homeAcc = (LaowuCatAccess) pCats[0];
+			double distOpen = Math.hypot(
+				pCats[0].getX() - (redNestPos.getX() + 0.5),
+				pCats[0].getZ() - (redNestPos.getZ() + 0.5)
+			);
+			if (homeAcc.laowu$isInDuel() || !homeAcc.laowu$isRestingInNest() || distOpen > 0.75) {
+				throw new AssertionError("P2-D: After opening sealed doorway, nighttime homecat failed to reach nest peacefully! duel="
+					+ homeAcc.laowu$isInDuel() + ", resting=" + homeAcc.laowu$isRestingInNest()
+					+ ", dist=" + distOpen + ", catPos=" + pCats[0].position());
+			}
+
+			// Phase 4: Verify explicit player throw STILL overrides nighttime calm as designed (no over-blocking!)
+			pCats[0].setPos(redNestPos.getX() + 0.5, redNestPos.getY(), redNestPos.getZ() - 3.0);
+			homeAcc.laowu$setRestingInNest(false);
+			player.teleportTo(redNestPos.getX() + 0.5, redNestPos.getY(), redNestPos.getZ() - 4.8);
+			player.setYRot(0.0F);
+			player.setXRot(0.0F);
+			if (!LaowuCarryHandler.tryGrabCat(player, p2Rivals[1])
+				|| !LaowuCarryHandler.throwCarriedCat(player, pCats[0])) {
+				throw new AssertionError("P2-D: Explicit player throw against nighttime homecat should still initiate forced duel!");
+			}
+		});
+		context.waitTicks(6);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			if (!((LaowuCatAccess) pCats[0]).laowu$isInDuel()
+				|| !((LaowuCatAccess) p2Rivals[1]).laowu$isInDuel()) {
+				throw new AssertionError("P2-D: Explicit thrown duel did not lock nighttime target as expected!");
 			}
 
 			// P3 assertion: nerfed expedition rewards stay modest & survival-balanced across 20 deterministic samples
@@ -1963,11 +2143,20 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 				throw new AssertionError("P3: Expected nerfed average Cavern loot count in [2..14], got avg=" + avgItems);
 			}
 
-			// Clean up P1-P3 stage
+			// Clean up P1-P3 stage (including 3-high room & rival cats)
 			for (Cat c : pCats) {
 				if (c != null && c.isAlive()) c.discard();
 			}
-			level.setBlock(redNestPos, Blocks.AIR.defaultBlockState(), 3);
+			for (Cat r : p2Rivals) {
+				if (r != null && r.isAlive()) r.discard();
+			}
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					for (int dy = 0; dy <= 2; dy++) {
+						level.setBlock(redNestPos.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+					}
+				}
+			}
 			level.setBlock(calicoNestPos, Blocks.AIR.defaultBlockState(), 3);
 			level.setBlock(boardObstaclePos, Blocks.AIR.defaultBlockState(), 3);
 			level.setBlock(boardObstaclePos.above(), Blocks.AIR.defaultBlockState(), 3);
