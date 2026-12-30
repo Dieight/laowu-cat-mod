@@ -24,6 +24,9 @@ public final class LaowuSounds {
 	public static final SoundEvent CAT_AGGRIEVED = register("entity.laowu.aggrieved");
 	public static final SoundEvent CAT_CUTE = register("entity.laowu.cute");
 
+	// v1.2.3: signature "老吴撼地掌" double-paw earth slam impact + fiery hiss
+	public static final SoundEvent CAT_EARTH_SLAM = register("entity.laowu.earth_slam");
+
 	private LaowuSounds() {
 	}
 

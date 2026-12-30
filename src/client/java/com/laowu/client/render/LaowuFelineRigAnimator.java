@@ -320,6 +320,79 @@ public final class LaowuFelineRigAnimator {
 					t2.xRot = 0.08F;
 				}
 			}
+			case EARTH_SLAM -> {
+				// Signature "老吴撼地掌":
+				// 0.00..0.28: low cougar bluff-charge crouch dash ->
+				// 0.28..0.52: hard brake & dramatic high two-paw rear-up ->
+				// 0.52..1.00: explosive double-paw ground slam + shockwave tremor recoil!
+				if (p < 0.28F) {
+					float t = p / 0.28F;
+					float stride = Mth.sin(t * Mth.PI * 2.0F);
+					rig.y += 1.25F * t;
+					spine.xRot = 0.12F * t;
+					head.xRot = -0.14F * t;
+					jaw.xRot = 0.35F * t;
+					fl.xRot = (-0.30F + 0.32F * stride) * t;
+					fr.xRot = (-0.30F - 0.32F * stride) * t;
+					hl.xRot = (0.30F - 0.32F * stride) * t;
+					hr.xRot = (0.30F + 0.32F * stride) * t;
+					t1.xRot = 1.65F;
+					t2.xRot = 0.10F;
+				} else if (p < 0.52F) {
+					float t = (p - 0.28F) / 0.24F;
+					float lift = t * t * (3.0F - 2.0F * t);
+					rig.y -= 2.10F * lift;
+					spine.xRot = Mth.lerp(lift, 0.12F, -0.54F); // high dramatic rear-up!
+					neck.xRot = 0.36F * lift;
+					head.xRot = 0.18F * lift;
+					jaw.xRot = 0.68F * lift;
+					// BOTH front paws lifted high overhead and flared wide outside head (zero clipping!)
+					fl.xRot = Mth.lerp(lift, -0.30F, -1.72F);
+					fr.xRot = Mth.lerp(lift, -0.30F, -1.72F);
+					fl.zRot = -0.38F * lift;
+					fr.zRot = 0.38F * lift;
+					// Hind legs counter-rotated firmly onto ground
+					hl.xRot = 0.54F * lift;
+					hr.xRot = 0.54F * lift;
+					t1.xRot = 1.10F;
+					t2.xRot = 0.45F;
+				} else if (p < 0.68F) {
+					float t = (p - 0.52F) / 0.16F;
+					float slam = Math.min(1.0F, t * t);
+					float quake = Mth.sin(t * Mth.PI * 3.0F) * 0.08F * slam;
+					rig.y += Mth.lerp(slam, -2.10F, 2.30F);
+					spine.xRot = Mth.lerp(slam, -0.54F, 0.26F); // slams front torso hard into ground!
+					spine.zRot = quake;
+					neck.xRot = Mth.lerp(slam, 0.36F, -0.18F);
+					head.xRot = -0.12F * slam;
+					jaw.xRot = 0.65F;
+					// BOTH front paws slam straight down splayed forward onto earth!
+					fl.xRot = Mth.lerp(slam, -1.72F, -0.58F);
+					fr.xRot = Mth.lerp(slam, -1.72F, -0.58F);
+					fl.zRot = -0.34F;
+					fr.zRot = 0.34F;
+					hl.xRot = Mth.lerp(slam, 0.54F, 0.18F);
+					hr.xRot = Mth.lerp(slam, 0.54F, 0.18F);
+					t1.xRot = Mth.lerp(slam, 1.10F, 2.25F);
+					t2.xRot = -0.42F * slam;
+				} else {
+					float t = (p - 0.68F) / 0.32F;
+					float hold = 1.0F - (t * t * (3.0F - 2.0F * t));
+					rig.y += 2.30F * hold;
+					spine.xRot = 0.26F * hold;
+					neck.xRot = -0.18F * hold;
+					head.xRot = -0.12F * hold;
+					jaw.xRot = 0.55F * hold;
+					fl.xRot = -0.58F * hold;
+					fr.xRot = -0.58F * hold;
+					fl.zRot = -0.34F * hold;
+					fr.zRot = 0.34F * hold;
+					hl.xRot = 0.18F * hold;
+					hr.xRot = 0.18F * hold;
+					t1.xRot = Mth.lerp(hold, 0.90F, 2.25F);
+					t2.xRot = -0.42F * hold;
+				}
+			}
 			case SWIPE_LEFT, SWIPE_RIGHT -> {
 				boolean left = act == LaowuActionState.SWIPE_LEFT;
 				float swing = Mth.sin(p * Mth.PI);
@@ -694,6 +767,31 @@ public final class LaowuFelineRigAnimator {
 				jaw.xRot = (0.12F + 0.55F * chomp) * env;
 				t1.xRot = -1.05F;
 				t1.yRot = Mth.sin(state.ageInTicks * 0.6F) * 0.50F * env;
+			}
+			case EARTH_SLAM -> {
+				if (p < 0.50F) {
+					float lift = p / 0.50F;
+					rig.y -= 1.25F * lift;
+					spine.xRot = -0.42F * lift;
+					jaw.xRot = 0.62F * lift;
+					fl.xRot = -1.55F * lift;
+					fr.xRot = -1.55F * lift;
+					fl.zRot = -0.36F * lift;
+					fr.zRot = 0.36F * lift;
+					hl.xRot = 0.42F * lift;
+					hr.xRot = 0.42F * lift;
+					t1.xRot = -1.15F;
+				} else {
+					float hold = 1.0F - (p - 0.50F) / 0.50F;
+					rig.y += 1.15F * hold;
+					spine.xRot = 0.24F * hold;
+					jaw.xRot = 0.55F * hold;
+					fl.xRot = -0.55F * hold;
+					fr.xRot = -0.55F * hold;
+					fl.zRot = -0.32F * hold;
+					fr.zRot = 0.32F * hold;
+					t1.xRot = -1.25F * hold - 0.56F * (1.0F - hold);
+				}
 			}
 			case SWIPE_LEFT, SWIPE_RIGHT -> {
 				boolean left = act == LaowuActionState.SWIPE_LEFT;

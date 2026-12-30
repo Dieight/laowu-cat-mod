@@ -1,6 +1,6 @@
-# Sound Credits & Open Licensing (`laowu` v1.2.0)
+# Sound Credits & Open Licensing (`laowu` v1.2.3)
 
-All **48 bundled sound assets** in `src/main/resources/assets/laowu/sounds/` are **44.1 kHz mono OGG Vorbis** files (non-silent, normalized to `-1.5 dBFS`, smooth 15ms fades), and remain 100% overridable via standard Minecraft resource packs (e.g., `assets/laowu/sounds/item/elder_whisper_1.ogg`).
+All **62 bundled sound assets** in `src/main/resources/assets/laowu/sounds/` are **44.1 kHz mono OGG Vorbis** files (non-silent, normalized to `-1.5 dBFS`, smooth 15ms fades), and remain 100% overridable via standard Minecraft resource packs (e.g., `assets/laowu/sounds/item/elder_whisper_1.ogg`).
 
 ## 1. Upstream Sources & Provenance Notes
 
@@ -22,9 +22,9 @@ All **48 bundled sound assets** in `src/main/resources/assets/laowu/sounds/` are
    - Declared License: `LICENSE` (`CC0 1.0 Universal`); upstream README separately attributes third-party MIT file `dog_launch.ogg` (which is **NOT** included in `laowu`).
    - **Provenance Boundary Note**: While `FunctionHookTJU/old_wu_java-template-26.2@347c5947` publishes its `ha_*`, `laowu_*`, and `recovery_*` vocal clips under a repo-wide `CC0 1.0 Universal` license, the upstream repository does not individually list the original Bilibili/social-media video creator for each meme clip. Users requiring independently chain-of-title-audited commercial licensing can replace any clip via standard Minecraft resource pack override without code changes.
 3. **Original Procedural Foley (`laowu` Mod, MIT / CC0 1.0)**:
-   - Synthesized in-repo paw swipes (`cat_swipe_{1,2}.ogg`), cloth backpack rustle (`cat_pack_rustle.ogg`), and lunge thump layer for `cat_pounce_{1,2}.ogg`.
+   - Synthesized in-repo paw swipes (`cat_swipe_{1,2}.ogg`), cloth backpack rustle (`cat_pack_rustle.ogg`), lunge thump layer for `cat_pounce_{1,2}.ogg`, and double-paw ground-slam sub-bass/slap foley layer for `cat_earth_slam_{1..3}.ogg`.
 
-## 2. Exact 1-to-1 Output-to-Source Mapping (All 48 OGG Files)
+## 2. Exact 1-to-1 Output-to-Source Mapping (All 62 OGG Files)
 
 | # | In-Mod Output Path (`assets/laowu/sounds/...`) | Exact Upstream Source Path / Slice | Upstream Author / Origin | Declared License |
 | --- | --- | --- | --- | --- |
@@ -76,3 +76,17 @@ All **48 bundled sound assets** in `src/main/resources/assets/laowu/sounds/` are
 | 46 | `entity/laowu/cat_swipe_1.ogg` | Original procedural paw-swipe foley | Laowu Cat Mod | MIT / CC0 1.0 |
 | 47 | `entity/laowu/cat_swipe_2.ogg` | Original procedural paw-swipe foley | Laowu Cat Mod | MIT / CC0 1.0 |
 | 48 | `entity/laowu/cat_pack_rustle.ogg` | Original procedural cloth-pack rustle foley | Laowu Cat Mod | MIT / CC0 1.0 |
+| 49 | `item/elder_whisper_11.ogg` | `src/main/resources/assets/old_wu_java/sounds/laowu_phone_3_1.ogg` (`0.00–4.10s`, pitch `1.02×`) | `FunctionHookTJU/old_wu_java-template-26.2@347c5947` | CC0 1.0 (repo) |
+| 50 | `item/elder_whisper_12.ogg` | `src/main/resources/assets/old_wu_java/sounds/laowu_phone_1_3.ogg` (`0.00–4.10s`, pitch `1.03×`) | `FunctionHookTJU/old_wu_java-template-26.2@347c5947` | CC0 1.0 (repo) |
+| 51 | `item/elder_whisper_13.ogg` | `src/main/resources/assets/old_wu_java/sounds/laowu_phone_1_1.ogg` (`0.00–3.35s`, pitch `1.02×`) | `FunctionHookTJU/old_wu_java-template-26.2@347c5947` | CC0 1.0 (repo) |
+| 52 | `item/elder_whisper_14.ogg` | `src/main/resources/assets/old_wu_java/sounds/laowu_phone_2_5.ogg` (`0.00–3.10s`) | `FunctionHookTJU/old_wu_java-template-26.2@347c5947` | CC0 1.0 (repo) |
+| 53 | `entity/laowu/cat_confused_4.ogg` | `src/main/resources/assets/old_wu_java/sounds/laowu_phone_2_1.ogg` (`0.00–2.20s`, pitch `1.04×`) | `FunctionHookTJU/old_wu_java-template-26.2@347c5947` | CC0 1.0 (repo) |
+| 54 | `entity/laowu/cat_duel_yowl_10.ogg` | `src/main/resources/assets/old_wu_java/sounds/laowu_phone_3_1.ogg` (`0.00–4.30s`, pitch `0.97×`) | `FunctionHookTJU/old_wu_java-template-26.2@347c5947` | CC0 1.0 (repo) |
+| 55 | `entity/laowu/cat_duel_yowl_11.ogg` | `src/main/resources/assets/old_wu_java/sounds/laowu_phone_1_3.ogg` (`0.00–4.20s`, pitch `0.97×`) | `FunctionHookTJU/old_wu_java-template-26.2@347c5947` | CC0 1.0 (repo) |
+| 56 | `entity/laowu/cat_duel_yowl_12.ogg` | `src/main/resources/assets/old_wu_java/sounds/laowu_3_3.ogg` (`0.00–2.80s`) | `FunctionHookTJU/old_wu_java-template-26.2@347c5947` | CC0 1.0 (repo) |
+| 57 | `entity/laowu/cat_duel_yowl_13.ogg` | `src/main/resources/assets/old_wu_java/sounds/laowu_3_3.ogg` (`2.80–5.65s`) | `FunctionHookTJU/old_wu_java-template-26.2@347c5947` | CC0 1.0 (repo) |
+| 58 | `entity/laowu/cat_duel_yowl_14.ogg` | `src/main/resources/assets/old_wu_java/sounds/laowu_3_3.ogg` (`5.65–8.85s`) | `FunctionHookTJU/old_wu_java-template-26.2@347c5947` | CC0 1.0 (repo) |
+| 59 | `entity/laowu/cat_duel_yowl_15.ogg` | `src/main/resources/assets/old_wu_java/sounds/laowu_3_3.ogg` (`8.85–12.10s`) | `FunctionHookTJU/old_wu_java-template-26.2@347c5947` | CC0 1.0 (repo) |
+| 60 | `entity/laowu/cat_earth_slam_1.ogg` | Original earth-pound foley + `laowu_phone_1_1.ogg` (`3.40–4.75s` burst hiss) | Laowu Mod + `FunctionHookTJU/old_wu_java-template-26.2@347c5947` | MIT / CC0 1.0 |
+| 61 | `entity/laowu/cat_earth_slam_2.ogg` | Original earth-pound foley + `ha_4.ogg` (`0.05–0.95s` burst hiss) | Laowu Mod + `FunctionHookTJU/old_wu_java-template-26.2@347c5947` | MIT / CC0 1.0 |
+| 62 | `entity/laowu/cat_earth_slam_3.ogg` | Original earth-pound foley + `ha_6.ogg` (`0.05–0.95s` burst hiss) | Laowu Mod + `FunctionHookTJU/old_wu_java-template-26.2@347c5947` | MIT / CC0 1.0 |

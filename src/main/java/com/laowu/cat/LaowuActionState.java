@@ -22,8 +22,9 @@ public enum LaowuActionState {
 	ENTRY_REAR_STRUT(11, 24),
 	FLEE(12, 44),
 	NEST_REST(13, 80),
-	STANDOFF(14, 110),
-	CARRIED(15, 40);
+	STANDOFF(14, 160),
+	CARRIED(15, 40),
+	EARTH_SLAM(16, 26);
 
 	private static final LaowuActionState[] DUEL_ENTRIES = new LaowuActionState[]{
 		ENTRY_CRAB_HOP,
@@ -49,7 +50,7 @@ public enum LaowuActionState {
 	}
 
 	public boolean isCombatAction() {
-		return this == POUNCE || this == SWIPE_LEFT || this == SWIPE_RIGHT || isDuelEntry();
+		return this == POUNCE || this == SWIPE_LEFT || this == SWIPE_RIGHT || this == EARTH_SLAM || isDuelEntry();
 	}
 
 	public boolean isDuelEntry() {

@@ -97,7 +97,16 @@ public final class LaowuTemperament {
 
 	public static int hissCooldownTicks(int laowuValue) {
 		int v = clamp(laowuValue);
-		return Math.max(45, 160 - v); // 160 ticks (~8s) down to 60 ticks (~3s)
+		// Calm, natural hiss rhythm: ~18s (360t) for gentle cats down to ~8s (160t) for extreme XM!
+		return Math.max(140, 360 - v * 2);
+	}
+
+	/**
+	 * Same-owner housecats live peacefully together and almost NEVER hiss at each other casually,
+	 * except ultra-extreme XM cats asserting clear high-ground dominance.
+	 */
+	public static boolean canSameOwnerCatsHissCasually(int laowuValue, double heightDelta) {
+		return clamp(laowuValue) >= 92 && heightDelta >= 1.2;
 	}
 
 	public static int hissFearDurationTicks(int laowuValue) {

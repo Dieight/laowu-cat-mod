@@ -7,6 +7,8 @@ import com.laowu.cat.LaowuCombatEvaluator;
 import com.laowu.cat.LaowuTemperament;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.LivingEntity;
@@ -26,6 +28,8 @@ public final class LaowuHissGoal extends Goal {
 	private LivingEntity threat;
 	private int stayTicks;
 	private int growlCooldown;
+	private int scanCooldown = 30;
+	private boolean sameOwnerTarget;
 
 	public LaowuHissGoal(Cat cat) {
 		this.cat = cat;
@@ -51,6 +55,10 @@ public final class LaowuHissGoal extends Goal {
 		if (cat.getTarget() != null && cat.distanceToSqr(cat.getTarget()) < 6.25) {
 			return false;
 		}
+		if (--scanCooldown > 0) {
+			return false;
+		}
+		scanCooldown = 28 + cat.getRandom().nextInt(36);
 
 		int laowu = access.laowu$getLaowuValue();
 		double range = LaowuTemperament.hissTriggerRange(laowu);
@@ -59,20 +67,32 @@ public final class LaowuHissGoal extends Goal {
 			return false;
 		}
 
+		boolean isSameOwnerCat = isSameOwnerHousemate(found);
+		// Ambient throttle so cats don't spam hiss robotically on cooldown!
+		if (found instanceof Cat) {
+			float ambientChance = isSameOwnerCat ? 0.08F : (cat.isTame() ? 0.24F : 0.42F);
+			if (cat.getRandom().nextFloat() > ambientChance) {
+				return false;
+			}
+		} else if (found instanceof Player && cat.isTame() && cat.getRandom().nextFloat() > 0.35F) {
+			return false;
+		}
+
 		LaowuCombatEvaluator.Assessment eval = LaowuDuelGoal.evaluateAgainst(cat, found, found instanceof Cat);
 		double dist = cat.distanceTo(found);
 		double growlThreshold = eval.heightFactor() >= 0.14F ? range * 0.85 : range * 0.68;
-		if (dist > growlThreshold && laowu >= 58 && growlCooldown <= 0) {
+		if (!isSameOwnerCat && dist > growlThreshold && laowu >= 65 && growlCooldown <= 0) {
 			cat.getLookControl().setLookAt(found, 30.0F, 30.0F);
 			if (cat.level() instanceof ServerLevel serverLevel) {
 				float pitch = (cat.isBaby() ? 1.26F : 0.96F) + cat.getRandom().nextFloat() * 0.14F;
 				serverLevel.playSound(null, cat.blockPosition(), LaowuSounds.CAT_GROWL, SoundSource.NEUTRAL, 0.85F, pitch);
 			}
-			growlCooldown = 110;
+			growlCooldown = 240;
 			return false;
 		}
 
 		this.threat = found;
+		this.sameOwnerTarget = isSameOwnerCat;
 		return true;
 	}
 
@@ -81,6 +101,10 @@ public final class LaowuHissGoal extends Goal {
 		this.stayTicks = LaowuActionState.HISS.defaultDurationTicks();
 		cat.getNavigation().stop();
 		access.laowu$performHiss(this.threat, !(this.threat instanceof Cat));
+		if (this.sameOwnerTarget) {
+			// Extra-long peace cooldown after a rare same-owner hiss!
+			access.laowu$setHissCooldown(Math.round(access.laowu$getHissCooldown() * 2.5F));
+		}
 	}
 
 	@Override
@@ -121,8 +145,13 @@ public final class LaowuHissGoal extends Goal {
 					|| LaowuDuelGoal.isProtectedNighttimeHomecat(otherCat, (LaowuCatAccess) otherCat)) {
 					continue;
 				}
-				// Both wild strays and spicy cats hiss at rival cats!
-				if (laowu >= 58 || !cat.isTame() || (cat.getY() - otherCat.getY() >= 0.8 && laowu >= 40)) {
+				if (isSameOwnerHousemate(otherCat)) {
+					// Same-owner housecats almost never hiss at each other casually!
+					if (LaowuTemperament.canSameOwnerCatsHissCasually(laowu, cat.getY() - otherCat.getY())
+						&& cat.distanceToSqr(otherCat) <= 16.0) {
+						rivalCat = true;
+					}
+				} else if (laowu >= 72 || (!cat.isTame() && laowu >= 52) || (cat.getY() - otherCat.getY() >= 1.0 && laowu >= 55)) {
 					if (cat.distanceToSqr(otherCat) <= 20.25) {
 						rivalCat = true;
 					}
@@ -152,5 +181,14 @@ public final class LaowuHissGoal extends Goal {
 			}
 		}
 		return best;
+	}
+
+	private boolean isSameOwnerHousemate(LivingEntity other) {
+		if (!cat.isTame() || !(other instanceof Cat otherCat) || !otherCat.isTame()) {
+			return false;
+		}
+		UUID myOwner = cat.getOwnerReference() != null ? cat.getOwnerReference().getUUID() : null;
+		UUID oppOwner = otherCat.getOwnerReference() != null ? otherCat.getOwnerReference().getUUID() : null;
+		return myOwner != null && Objects.equals(myOwner, oppOwner);
 	}
 }

@@ -1052,7 +1052,7 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			}
 		});
 
-		// Continuously run up to 480 real ticks (24 seconds: ~5.5s extended standoff + ~10-14s multi-round slaps + retreat + nest heal!)
+		// Continuously run up to 640 real ticks (32s: ~8s extended standoff + ~12-18s multi-round slaps/slams + retreat + nest heal!)
 		final boolean[] sawStandoff = new boolean[]{false};
 		final boolean[] sawEntryOrCombat = new boolean[]{false};
 		final boolean[] sawHit = new boolean[]{false};
@@ -1062,7 +1062,8 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 		final float[] initialHpB = new float[]{0.0F};
 		singleplayer.getServer().runOnServer(server -> initialHpB[0] = dCats[1].getHealth());
 
-		for (int step = 0; step < 48; step++) {
+		final boolean[] sawBHealed = new boolean[]{false};
+		for (int step = 0; step < 68; step++) {
 			context.waitTicks(10);
 			singleplayer.getServer().runOnServer(server -> {
 				Cat a = dCats[0];
@@ -1080,9 +1081,7 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 				if (stA == LaowuActionState.STANDOFF || stB == LaowuActionState.STANDOFF) {
 					sawStandoff[0] = true;
 				}
-				if (stA.isDuelEntry() || stB.isDuelEntry()
-					|| stA == LaowuActionState.SWIPE_LEFT || stA == LaowuActionState.SWIPE_RIGHT
-					|| stB == LaowuActionState.SWIPE_LEFT || stB == LaowuActionState.SWIPE_RIGHT) {
+				if (stA.isCombatAction() || stB.isCombatAction()) {
 					sawEntryOrCombat[0] = true;
 				}
 				if (a.getHealth() < a.getMaxHealth() - 0.1F || b.getHealth() < initialHpB[0] - 0.1F) {
@@ -1095,7 +1094,13 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 				if (((LaowuCatAccess) a).laowu$isRestingInNest() || ((LaowuCatAccess) b).laowu$isRestingInNest()) {
 					sawNestRest[0] = true;
 				}
+				if (sawDuelEnded[0] && b.getHealth() > minHpB[0] + 0.5F) {
+					sawBHealed[0] = true;
+				}
 			});
+			if (sawBHealed[0] && sawNestRest[0]) {
+				break;
+			}
 		}
 
 		// Give injured loser extra 60 ticks if needed to confirm actual HP recovery in bound nest
@@ -1643,6 +1648,53 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			context.takeScreenshot(TestScreenshotOptions.of("motion_adult_standoff_" + f).withSize(960, 540));
 		}
 
+		// -------------------- V3D: Signature "老吴撼地掌" (EARTH_SLAM) 4-Frame Continuous Motion & Shockwave Audit --------------------
+		singleplayer.getServer().runCommand("difficulty normal");
+		final Zombie[] slamDummyRef = new Zombie[1];
+		final double[] slamDummyStartXRef = new double[1];
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			standoffPair[1].discard();
+
+			Cat slammer = standoffPair[0];
+			((LaowuCatAccess) slammer).laowu$endCatDuel(false);
+			slammer.setPos(stage.getX() - 1.0, stage.getY(), stage.getZ() + 2.3);
+			slammer.setYRot(-90.0F);
+			slammer.setYBodyRot(-90.0F);
+			slammer.setYHeadRot(-90.0F);
+
+			Zombie dummy = EntityTypes.ZOMBIE.create(level, EntitySpawnReason.COMMAND);
+			dummy.setPos(stage.getX() + 1.5, stage.getY(), stage.getZ() + 2.3);
+			dummy.setHealth(dummy.getMaxHealth());
+			// Slowed (NOT NoAi!) so real shockwave knockback physics launch it back cleanly!
+			dummy.addEffect(new net.minecraft.world.effect.MobEffectInstance(
+				net.minecraft.world.effect.MobEffects.SLOWNESS, 200, 5, false, false));
+			level.addFreshEntity(dummy);
+			slamDummyRef[0] = dummy;
+			slamDummyStartXRef[0] = dummy.getX();
+
+			player.teleportTo(stage.getX() + 0.2, stage.getY() - 0.1, stage.getZ() - 0.55);
+			player.setYRot(0.0F);
+			player.setXRot(18.0F);
+
+			((LaowuCatAccess) slammer).laowu$performEarthSlam(dummy, false);
+		});
+		// Capture 4 sequential phases: 0=bluff charge (t3), 1=high rear-up (t10), 2=double-paw ground slam + dust ring (t15), 3=recoil (t21)!
+		int[] slamWaits = new int[]{3, 7, 5, 6};
+		for (int f = 0; f < 4; f++) {
+			context.waitTicks(slamWaits[f]);
+			context.takeScreenshot(TestScreenshotOptions.of("motion_adult_earth_slam_" + f).withSize(960, 540));
+		}
+		singleplayer.getServer().runOnServer(server -> {
+			Zombie dummy = slamDummyRef[0];
+			if (dummy.getHealth() >= dummy.getMaxHealth() - 0.1F || dummy.getX() <= slamDummyStartXRef[0] + 0.10) {
+				throw new AssertionError("V3D: EARTH_SLAM (老吴撼地掌) failed to apply shockwave damage + knockback! hp="
+					+ dummy.getHealth() + "/" + dummy.getMaxHealth() + ", dx=" + (dummy.getX() - slamDummyStartXRef[0]));
+			}
+			dummy.discard();
+		});
+
 		// -------------------- V4: Grab Feral Wild High-XM Cat (Bite-Back + CARRIED 4-Frame) -> Throw Forced Single-Thread Duel --------------------
 		// Switch to NORMAL difficulty so real mobAttack bite-back damage applies to SURVIVAL player!
 		singleplayer.getServer().runCommand("difficulty normal");
@@ -1705,9 +1757,25 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			}
 		});
 
-		// Capture 4 sequential frames of player carrying cat in THIRD_PERSON_FRONT!
+		// Capture 4 sequential frames of player cradling cat: 2x THIRD_PERSON_FRONT + 1x angled THIRD_PERSON_FRONT + 1x FIRST_PERSON two-handed view!
 		context.runOnClient(mc -> mc.options.setCameraType(CameraType.THIRD_PERSON_FRONT));
 		for (int f = 0; f < 4; f++) {
+			if (f == 2) {
+				singleplayer.getServer().runOnServer(server -> {
+					ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+					player.setYRot(48.0F); // 3/4 side-angle shot to inspect player arms visibly wrapping & holding the cat!
+					player.setYBodyRot(48.0F);
+					player.setYHeadRot(48.0F);
+				});
+			} else if (f == 3) {
+				singleplayer.getServer().runOnServer(server -> {
+					ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+					player.setYRot(0.0F);
+					player.setYBodyRot(0.0F);
+					player.setYHeadRot(0.0F);
+				});
+				context.runOnClient(mc -> mc.options.setCameraType(CameraType.FIRST_PERSON));
+			}
 			context.waitTicks(4);
 			context.takeScreenshot(TestScreenshotOptions.of("motion_carried_" + f).withSize(960, 540));
 		}
@@ -1732,6 +1800,10 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 				Cat rival = throwPair[1];
 				LaowuCatAccess fAcc = (LaowuCatAccess) feral;
 				if (fAcc.laowu$isInDuel() && ((LaowuCatAccess) rival).laowu$isInDuel()) {
+					if (!sawForcedDuel[0] && fAcc.laowu$getStandoffTicks() < 95) {
+						throw new AssertionError("V4: Thrown cat duel standoff was too short! standoffTicks="
+							+ fAcc.laowu$getStandoffTicks());
+					}
 					sawForcedDuel[0] = true;
 					if (!fAcc.laowu$isSingleThreadLocked()) {
 						throw new AssertionError("V4: Expected single-thread lock during forced thrown duel!");

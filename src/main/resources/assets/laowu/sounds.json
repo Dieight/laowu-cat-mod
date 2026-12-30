@@ -33,6 +33,14 @@
       "laowu:entity/laowu/cat_pounce_2"
     ]
   },
+  "entity.laowu.earth_slam": {
+    "subtitle": "subtitles.laowu.entity.earth_slam",
+    "sounds": [
+      "laowu:entity/laowu/cat_earth_slam_1",
+      "laowu:entity/laowu/cat_earth_slam_2",
+      "laowu:entity/laowu/cat_earth_slam_3"
+    ]
+  },
   "entity.laowu.pack_rustle": {
     "subtitle": "subtitles.laowu.entity.pack_rustle",
     "sounds": [
@@ -57,7 +65,11 @@
       "laowu:item/elder_whisper_7",
       "laowu:item/elder_whisper_8",
       "laowu:item/elder_whisper_9",
-      "laowu:item/elder_whisper_10"
+      "laowu:item/elder_whisper_10",
+      "laowu:item/elder_whisper_11",
+      "laowu:item/elder_whisper_12",
+      "laowu:item/elder_whisper_13",
+      "laowu:item/elder_whisper_14"
     ]
   },
   "entity.laowu.confused": {
@@ -65,7 +77,8 @@
     "sounds": [
       "laowu:entity/laowu/cat_confused_1",
       "laowu:entity/laowu/cat_confused_2",
-      "laowu:entity/laowu/cat_confused_3"
+      "laowu:entity/laowu/cat_confused_3",
+      "laowu:entity/laowu/cat_confused_4"
     ]
   },
   "entity.laowu.chew": {
@@ -86,7 +99,13 @@
       "laowu:entity/laowu/cat_duel_yowl_6",
       "laowu:entity/laowu/cat_duel_yowl_7",
       "laowu:entity/laowu/cat_duel_yowl_8",
-      "laowu:entity/laowu/cat_duel_yowl_9"
+      "laowu:entity/laowu/cat_duel_yowl_9",
+      "laowu:entity/laowu/cat_duel_yowl_10",
+      "laowu:entity/laowu/cat_duel_yowl_11",
+      "laowu:entity/laowu/cat_duel_yowl_12",
+      "laowu:entity/laowu/cat_duel_yowl_13",
+      "laowu:entity/laowu/cat_duel_yowl_14",
+      "laowu:entity/laowu/cat_duel_yowl_15"
     ]
   },
   "entity.laowu.rest_purr": {

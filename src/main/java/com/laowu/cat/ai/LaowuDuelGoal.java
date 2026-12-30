@@ -46,6 +46,7 @@ public final class LaowuDuelGoal extends Goal {
 	private int repathTicks;
 	private int chewCooldown;
 	private int yowlCooldown;
+	private int earthSlamCooldown;
 
 	public LaowuDuelGoal(Cat cat) {
 		this.cat = cat;
@@ -145,6 +146,7 @@ public final class LaowuDuelGoal extends Goal {
 		if (actionCooldown > 0) actionCooldown--;
 		if (chewCooldown > 0) chewCooldown--;
 		if (yowlCooldown > 0) yowlCooldown--;
+		if (earthSlamCooldown > 0) earthSlamCooldown--;
 
 		// ==================== PHASE 1: Extended Classic Psychological Standoff ====================
 		// Tilted head + averted sidelong glare ("不注视的注视") + alternating long "老吴~~~" yowls + chew-gum!
@@ -192,9 +194,10 @@ public final class LaowuDuelGoal extends Goal {
 		int laowu = access.laowu$getLaowuValue();
 		double distSqr = cat.distanceToSqr(opponent);
 
-		// Finish active chew-gum or hiss or mid-fight standoff breather before re-engaging
+		// Finish active chew-gum, earth-slam, hiss or mid-fight standoff breather before re-engaging
 		LaowuActionState curState = access.laowu$getActionState();
-		if ((curState == LaowuActionState.CHEW_GUM || curState == LaowuActionState.HISS || curState == LaowuActionState.STANDOFF)
+		if ((curState == LaowuActionState.CHEW_GUM || curState == LaowuActionState.HISS
+			|| curState == LaowuActionState.STANDOFF || curState == LaowuActionState.EARTH_SLAM)
 			&& access.laowu$getActionTicks() > 4) {
 			cat.getNavigation().stop();
 			return;
@@ -219,6 +222,15 @@ public final class LaowuDuelGoal extends Goal {
 			repathTicks = 5;
 			double speed = 1.24 + (laowu / 100.0) * 0.18;
 			cat.getNavigation().moveTo(opponent, speed);
+		}
+
+		// Signature "老吴撼地掌" intimidating double-paw ground slam during Cat Duels!
+		if (earthSlamCooldown <= 0 && actionCooldown <= 0 && cat.onGround()
+			&& distSqr >= 3.2 && distSqr <= 20.5 && cat.getRandom().nextFloat() < 0.34F) {
+			access.laowu$performEarthSlam(opponent, true);
+			earthSlamCooldown = 110;
+			actionCooldown = 28;
+			return;
 		}
 
 		// Mid-range pounce leap
@@ -312,11 +324,11 @@ public final class LaowuDuelGoal extends Goal {
 			access.laowu$startAction(LaowuActionState.STANDOFF, Math.max(16, remaining));
 		}
 
-		// Alternating long iconic "老吴~~~ / 哇啦哇啦" standoff yowls!
+		// Alternating long iconic "老吴~~~ / 内个内个" standoff yowls (3-5 lively exchanges during 7-9s standoff!)
 		if (yowlCooldown <= 0) {
 			playStandoffYowl();
-			yowlCooldown = 48 + cat.getRandom().nextInt(20);
-		} else if (chewCooldown <= 0 && remaining > 24 && remaining < 70 && cat.getRandom().nextFloat() < 0.35F) {
+			yowlCooldown = 34 + cat.getRandom().nextInt(14);
+		} else if (chewCooldown <= 0 && remaining > 28 && remaining < 120 && cat.getRandom().nextFloat() < 0.35F) {
 			access.laowu$playChewGum(opponent);
 			chewCooldown = 60;
 		}
@@ -387,7 +399,7 @@ public final class LaowuDuelGoal extends Goal {
 			return false;
 		}
 
-		int standoff = 88 + cat.getRandom().nextInt(32);
+		int standoff = 140 + cat.getRandom().nextInt(45); // 7.0s - 9.25s iconic extended standoff!
 		access.laowu$startCatDuel(rival, false, standoff);
 		((LaowuCatAccess) rival).laowu$startCatDuel(cat, false, standoff);
 		return true;

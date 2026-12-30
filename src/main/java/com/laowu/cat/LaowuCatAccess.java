@@ -44,6 +44,9 @@ public interface LaowuCatAccess {
 
 	void laowu$performHiss(@Nullable LivingEntity threat, boolean applyKnockback);
 
+	/** Signature "老吴撼地掌": sudden bluff-charge burst -> rear up -> double-paw ground slam shockwave! */
+	void laowu$performEarthSlam(@Nullable LivingEntity target, boolean catDuel);
+
 	int laowu$getHissCooldown();
 
 	void laowu$setHissCooldown(int ticks);

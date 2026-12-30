@@ -33,6 +33,10 @@ class LaowuTemperamentTest {
 		assertTrue(LaowuTemperament.hissTriggerRange(mid) > LaowuTemperament.hissTriggerRange(low));
 
 		assertTrue(LaowuTemperament.hissCooldownTicks(high) < LaowuTemperament.hissCooldownTicks(low));
+		assertTrue(LaowuTemperament.hissCooldownTicks(100) >= 140, "Calmer hiss cooldown floor must be >= 140 ticks (7s)");
+		assertFalse(LaowuTemperament.canSameOwnerCatsHissCasually(85, 0.0), "Ordinary same-owner cats must not casually hiss");
+		assertFalse(LaowuTemperament.canSameOwnerCatsHissCasually(98, 0.0), "Level-ground same-owner cats must not casually hiss");
+		assertTrue(LaowuTemperament.canSameOwnerCatsHissCasually(95, 1.5), "Extreme XM perched same-owner cat may rarely warn");
 		assertTrue(LaowuTemperament.meleeDamageBonus(high) > LaowuTemperament.meleeDamageBonus(mid));
 		assertTrue(LaowuTemperament.meleeDamageBonus(mid) > LaowuTemperament.meleeDamageBonus(low));
 		// Balanced claw damage ceiling: base 1.5 + max bonus 2.0 <= 3.5 HP

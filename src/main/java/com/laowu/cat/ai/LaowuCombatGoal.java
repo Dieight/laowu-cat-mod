@@ -26,6 +26,7 @@ public final class LaowuCombatGoal extends Goal {
 	private final LaowuCatAccess access;
 	private int attackCooldown;
 	private int pounceCooldown;
+	private int earthSlamCooldown;
 	private int chewCooldown;
 	private int comboRemaining;
 	private boolean nextLeftSwipe = true;
@@ -120,6 +121,7 @@ public final class LaowuCombatGoal extends Goal {
 
 		if (attackCooldown > 0) attackCooldown--;
 		if (pounceCooldown > 0) pounceCooldown--;
+		if (earthSlamCooldown > 0) earthSlamCooldown--;
 		if (chewCooldown > 0) chewCooldown--;
 
 		// Tactical advantage check (height delta + HP + hidden Laowu + tamed/home)
@@ -160,7 +162,9 @@ public final class LaowuCombatGoal extends Goal {
 			return;
 		}
 
-		if (access.laowu$getActionState() == LaowuActionState.CHEW_GUM && access.laowu$getActionTicks() > 6) {
+		if ((access.laowu$getActionState() == LaowuActionState.CHEW_GUM
+			|| access.laowu$getActionState() == LaowuActionState.EARTH_SLAM)
+			&& access.laowu$getActionTicks() > 4) {
 			cat.getNavigation().stop();
 			return;
 		}
@@ -170,6 +174,15 @@ public final class LaowuCombatGoal extends Goal {
 			repathTicks = 5;
 			double moveSpeed = 1.28 + (laowu / 100.0) * 0.18;
 			cat.getNavigation().moveTo(target, moveSpeed);
+		}
+
+		// Signature "老吴撼地掌" (bluff-charge burst -> rear up -> double-paw ground slam shockwave!)
+		if (earthSlamCooldown <= 0 && attackCooldown <= 0 && cat.onGround()
+			&& laowu >= 35 && distSqr >= 4.0 && distSqr <= 21.5 && cat.getRandom().nextFloat() < 0.36F) {
+			access.laowu$performEarthSlam(target, false);
+			earthSlamCooldown = Math.max(85, 135 - laowu / 2);
+			attackCooldown = 28;
+			return;
 		}
 
 		// Mid-range crouch-and-pounce (extra eager when holding high ground!)

@@ -6,6 +6,7 @@ import com.laowu.cat.LaowuActionState;
 import com.laowu.cat.LaowuCarryHandler;
 import com.laowu.cat.LaowuCatAccess;
 import com.laowu.cat.LaowuCatNames;
+import com.laowu.cat.LaowuCombatEvaluator;
 import com.laowu.cat.LaowuTemperament;
 import com.laowu.cat.ai.LaowuCombatGoal;
 import com.laowu.cat.ai.LaowuConfusedGoal;
@@ -22,6 +23,7 @@ import java.util.List;
 import java.util.UUID;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -52,6 +54,8 @@ import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.AABB;
@@ -140,6 +144,15 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	private int laowu$carryNipTicker;
 	@Unique
 	private boolean laowu$gravityDisabledByCarry;
+
+	// v1.2.3 signature "老吴撼地掌" (bluff-charge -> hard brake -> double-paw ground slam shockwave)
+	@Unique
+	private int laowu$earthSlamImpactTicks;
+	@Unique
+	private boolean laowu$earthSlamInDuel;
+	@Unique
+	@Nullable
+	private UUID laowu$earthSlamTargetUuid;
 
 	protected CatMixin(EntityType<? extends TamableAnimal> entityType, Level level) {
 		super(entityType, level);
@@ -370,6 +383,25 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 				}
 			}
 
+			// Delayed "老吴撼地掌" brake & double-paw earth slam impact execution
+			if (this.laowu$earthSlamImpactTicks > 0 && this.level() instanceof ServerLevel serverLevel) {
+				if (this.laowu$isCarried() || this.isOrderedToSit() || this.laowu$isDeparting()
+					|| this.laowu$getActionState() != LaowuActionState.EARTH_SLAM) {
+					this.laowu$earthSlamImpactTicks = 0;
+					this.laowu$earthSlamTargetUuid = null;
+				} else {
+					this.laowu$earthSlamImpactTicks--;
+					if (this.laowu$earthSlamImpactTicks == 6) {
+						// Abrupt bluff-charge brake right in front of the opponent before rearing high to slam!
+						Vec3 cur = this.getDeltaMovement();
+						this.setDeltaMovement(cur.x * 0.12, Math.min(cur.y, 0.04), cur.z * 0.12);
+						this.needsSync = true;
+					} else if (this.laowu$earthSlamImpactTicks == 0) {
+						laowu$executeEarthSlamImpact(serverLevel, self);
+					}
+				}
+			}
+
 			// Carried-by-player tick supervision + smooth chest positioning + occasional wild high-XM nip while held!
 			int carrierId = this.laowu$getCarrierId();
 			if (carrierId >= 0) {
@@ -543,10 +575,12 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	@Unique
 	private void laowu$snapToCarrierChest(Player carrier) {
 		float bodyYawRad = carrier.yBodyRot * ((float) Math.PI / 180.0F);
-		double fwd = this.isBaby() ? 0.54 : 0.64;
+		double fwd = this.isBaby() ? 0.46 : 0.52;
 		double fwdX = -Math.sin(bodyYawRad) * fwd;
 		double fwdZ = Math.cos(bodyYawRad) * fwd;
-		double holdY = carrier.getY() + (carrier.isCrouching() ? 0.42 : 0.58);
+		double holdY = carrier.getY() + (this.isBaby()
+			? (carrier.isCrouching() ? 0.66 : 0.84)
+			: (carrier.isCrouching() ? 0.54 : 0.72));
 		this.setPos(carrier.getX() + fwdX, holdY, carrier.getZ() + fwdZ);
 		this.setDeltaMovement(Vec3.ZERO);
 		this.fallDistance = 0.0;
@@ -682,8 +716,9 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		this.laowu$grudgeTicks = 0;
 		this.setTarget(null);
 		this.setLastHurtByMob(null);
-		this.laowu$startCatDuel(rival, true, 36);
-		((LaowuCatAccess) rival).laowu$startCatDuel(self, true, 36);
+		int thrownStandoff = 135 + this.getRandom().nextInt(35); // 6.75s - 8.5s iconic standoff before leaping in!
+		this.laowu$startCatDuel(rival, true, thrownStandoff);
+		((LaowuCatAccess) rival).laowu$startCatDuel(self, true, thrownStandoff);
 		((LaowuCatAccess) rival).laowu$setSingleThreadLocked(true);
 
 		if (this.laowu$throwerUuid != null && serverLevel.getPlayerByUUID(this.laowu$throwerUuid) instanceof ServerPlayer sp) {
@@ -939,6 +974,124 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	}
 
 	@Override
+	public void laowu$performEarthSlam(@Nullable LivingEntity target, boolean catDuel) {
+		this.laowu$startAction(LaowuActionState.EARTH_SLAM, LaowuActionState.EARTH_SLAM.defaultDurationTicks());
+		this.laowu$earthSlamImpactTicks = 13; // exact double-paw ground slam frame (~50% of 26t action)
+		this.laowu$earthSlamInDuel = catDuel;
+		this.laowu$earthSlamTargetUuid = target != null ? target.getUUID() : null;
+		this.getNavigation().stop();
+
+		// Phase 1: sudden cougar-style bluff-charge burst toward opponent!
+		Vec3 dir = target != null
+			? target.position().subtract(this.position())
+			: this.getLookAngle();
+		double h = Math.max(0.05, Math.hypot(dir.x, dir.z));
+		if (this.onGround()) {
+			this.setDeltaMovement(dir.x / h * 0.40, 0.13, dir.z / h * 0.40);
+			this.needsSync = true;
+		}
+		if (target != null) {
+			this.getLookControl().setLookAt(target, 45.0F, 40.0F);
+		}
+		if (this.level() instanceof ServerLevel serverLevel) {
+			float pitch = (this.isBaby() ? 1.28F : 0.94F) + this.getRandom().nextFloat() * 0.12F;
+			serverLevel.playSound(null, this.blockPosition(), LaowuSounds.CAT_GROWL, SoundSource.NEUTRAL, 0.85F, pitch);
+			serverLevel.sendParticles(ParticleTypes.CLOUD,
+				this.getX(), this.getY() + 0.08, this.getZ(), 4, 0.15, 0.04, 0.15, 0.04);
+		}
+	}
+
+	@Unique
+	private void laowu$executeEarthSlamImpact(ServerLevel serverLevel, Cat self) {
+		int laowu = this.laowu$getLaowuValue();
+		Vec3 look = this.getLookAngle();
+		double lh = Math.max(0.05, Math.hypot(look.x, look.z));
+		double fx = look.x / lh;
+		double fz = look.z / lh;
+		double impactX = this.getX() + fx * (this.isBaby() ? 0.35 : 0.55);
+		double impactY = this.getY() + 0.08;
+		double impactZ = this.getZ() + fz * (this.isBaby() ? 0.35 : 0.55);
+
+		// Play unmistakable double-paw ground pound + fiery hiss impact sound!
+		float pitch = (this.isBaby() ? 1.26F : 0.95F) + this.getRandom().nextFloat() * 0.12F;
+		serverLevel.playSound(null, this.blockPosition(), LaowuSounds.CAT_EARTH_SLAM, SoundSource.NEUTRAL, 1.05F, pitch);
+
+		// Radial shockwave dust ring kicked up from the actual block underfoot!
+		BlockState under = serverLevel.getBlockState(this.blockPosition().below());
+		if (under.isAir()) {
+			under = Blocks.DIRT.defaultBlockState();
+		}
+		BlockParticleOption dust = new BlockParticleOption(ParticleTypes.BLOCK, under);
+		for (int i = 0; i < 12; i++) {
+			double ang = (Math.PI * 2.0 * i) / 12.0;
+			double rx = Math.cos(ang) * 0.85;
+			double rz = Math.sin(ang) * 0.85;
+			serverLevel.sendParticles(dust, impactX + rx * 0.5, impactY + 0.05, impactZ + rz * 0.5,
+				2, 0.08, 0.06, 0.08, 0.12);
+			if (i % 2 == 0) {
+				serverLevel.sendParticles(ParticleTypes.CLOUD, impactX + rx * 0.65, impactY + 0.06, impactZ + rz * 0.65,
+					1, 0.04, 0.02, 0.04, 0.03);
+			}
+		}
+
+		// Shockwave impact against opponent(s) within 2.8 blocks
+		if (this.laowu$earthSlamInDuel) {
+			UUID oppId = this.laowu$duelOpponentUuid != null ? this.laowu$duelOpponentUuid : this.laowu$earthSlamTargetUuid;
+			if (oppId != null && serverLevel.getEntity(oppId) instanceof Cat opponent && opponent.isAlive()
+				&& self.distanceToSqr(opponent) <= 9.0) {
+				float raw = 1.25F + (laowu / 100.0F) * 1.00F; // balanced heavy duel shockwave (1.25..2.25)
+				float safeDmg = LaowuCombatEvaluator.clampNonLethalDuelDamage(
+					opponent.getHealth(), opponent.getMaxHealth(), opponent.isTame(), raw);
+				if (safeDmg > 0.05F) {
+					opponent.hurtServer(serverLevel, this.damageSources().mobAttack(self), safeDmg);
+				}
+				if (opponent.getLastHurtByMob() instanceof Cat) {
+					opponent.setLastHurtByMob(null);
+				}
+				if (opponent.getTarget() instanceof Cat) {
+					opponent.setTarget(null);
+				}
+				Vec3 push = opponent.position().subtract(self.position());
+				double ph = Math.max(0.05, Math.hypot(push.x, push.z));
+				opponent.push(push.x / ph * 0.52, 0.24, push.z / ph * 0.52);
+				serverLevel.sendParticles(ParticleTypes.CRIT,
+					opponent.getX(), opponent.getY(0.55), opponent.getZ(), 6, 0.24, 0.20, 0.24, 0.06);
+
+				LaowuCombatEvaluator.Assessment oppEval = LaowuDuelGoal.evaluateAgainst(opponent, self, true);
+				if (oppEval.mustYieldDuel() || oppEval.decision() == LaowuCombatEvaluator.TacticalDecision.RETREAT) {
+					((LaowuCatAccess) opponent).laowu$endCatDuel(false);
+					((LaowuCatAccess) opponent).laowu$triggerRetreat(self, 70);
+					this.laowu$endCatDuel(true);
+				}
+			}
+		} else {
+			AABB area = new AABB(impactX, impactY, impactZ, impactX, impactY, impactZ).inflate(2.8, 1.5, 2.8);
+			LivingEntity explicitTarget = this.laowu$earthSlamTargetUuid != null
+				&& serverLevel.getEntity(this.laowu$earthSlamTargetUuid) instanceof LivingEntity lv ? lv : null;
+			List<LivingEntity> victims = serverLevel.getEntitiesOfClass(LivingEntity.class, area, e ->
+				e != self && e.isAlive() && !e.isSpectator()
+					&& !(e instanceof Cat)
+					&& !(e instanceof Player)
+					&& (e instanceof Enemy || e == explicitTarget || e == this.getTarget())
+			);
+			float slamDmg = (1.5F + LaowuTemperament.meleeDamageBonus(laowu)) * 1.25F;
+			for (LivingEntity victim : victims) {
+				boolean hurt = victim.hurtServer(serverLevel, this.damageSources().mobAttack(self), slamDmg);
+				Vec3 push = victim.position().subtract(self.position());
+				double ph = Math.max(0.05, Math.hypot(push.x, push.z));
+				victim.push(push.x / ph * 0.62, 0.28, push.z / ph * 0.62);
+				victim.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, 40, 0));
+				serverLevel.sendParticles(ParticleTypes.CRIT,
+					victim.getX(), victim.getY(0.55), victim.getZ(), 5, 0.24, 0.20, 0.24, 0.06);
+				if (hurt && !victim.isAlive()) {
+					this.laowu$adjustLaowuValue(2);
+				}
+			}
+		}
+		this.laowu$earthSlamTargetUuid = null;
+	}
+
+	@Override
 	public int laowu$getHissCooldown() {
 		return this.laowu$hissCooldown;
 	}
@@ -970,8 +1123,8 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 	@Override
 	public void laowu$startCatDuel(Cat opponent, boolean provokedByWhisper) {
-		// Default extended pre-fight standoff ("歪头 + 不注视的注视 + 长呜对峙", 4.5s - 6.0s!)
-		int defaultStandoff = provokedByWhisper ? (90 + this.getRandom().nextInt(30)) : (85 + this.getRandom().nextInt(35));
+		// Extended classic pre-fight standoff ("歪头 + 不注视的注视 + 多次内个内个长呜对峙", 7.0s - 9.25s!)
+		int defaultStandoff = provokedByWhisper ? (145 + this.getRandom().nextInt(40)) : (140 + this.getRandom().nextInt(45));
 		laowu$startCatDuel(opponent, provokedByWhisper, defaultStandoff);
 	}
 
@@ -1001,8 +1154,8 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		this.laowu$restingInNest = false;
 		this.laowu$duelOpponentUuid = opponent.getUUID();
 		this.laowu$standoffTicks = Math.max(20, standoffTicks);
-		// Longer total duel ceiling (24s-28s) to accommodate full extended standoff + multi-round exchanges!
-		this.laowu$duelTicksRemaining = (provokedByWhisper ? 560 : 460);
+		// Longer total duel ceiling (29s-34s) to accommodate full extended standoff + multi-round exchanges!
+		this.laowu$duelTicksRemaining = (provokedByWhisper ? 680 : 580);
 		this.laowu$duelCooldown = 0;
 
 		this.laowu$startAction(LaowuActionState.STANDOFF, this.laowu$standoffTicks);

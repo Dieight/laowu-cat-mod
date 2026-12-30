@@ -115,10 +115,13 @@ public final class LaowuCarryHandler {
 
 		access.laowu$setCarrierId(player.getId());
 		float bodyYawRad = player.yBodyRot * ((float) Math.PI / 180.0F);
-		double fwd = cat.isBaby() ? 0.54 : 0.64;
+		double fwd = cat.isBaby() ? 0.46 : 0.52;
+		double holdY = player.getY() + (cat.isBaby()
+			? (player.isCrouching() ? 0.66 : 0.84)
+			: (player.isCrouching() ? 0.54 : 0.72));
 		cat.setPos(
 			player.getX() - Math.sin(bodyYawRad) * fwd,
-			player.getY() + (player.isCrouching() ? 0.42 : 0.58),
+			holdY,
 			player.getZ() + Math.cos(bodyYawRad) * fwd
 		);
 		cat.setDeltaMovement(Vec3.ZERO);

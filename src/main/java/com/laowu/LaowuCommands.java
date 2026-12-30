@@ -77,6 +77,17 @@ public final class LaowuCommands {
 					ctx.getSource().sendSuccess(() -> Component.literal("老吴开始嚼口香糖对峙啦喵！"), false);
 					return 1;
 				}))
+				.then(Commands.literal("slam").executes(ctx -> {
+					ServerPlayer player = ctx.getSource().getPlayerOrException();
+					Cat cat = findNearestCat(player, 12.0);
+					if (cat == null) {
+						ctx.getSource().sendFailure(Component.literal("附近 12 格内没有猫喵。"));
+						return 0;
+					}
+					((LaowuCatAccess) cat).laowu$performEarthSlam(player, false);
+					ctx.getSource().sendSuccess(() -> Component.literal("老吴使出了「老吴撼地掌」拍地震慑喵！"), false);
+					return 1;
+				}))
 				.then(Commands.literal("standoff").executes(ctx -> {
 					ServerPlayer player = ctx.getSource().getPlayerOrException();
 					List<Cat> cats = findNearestAdultCats(player, 14.0);
@@ -88,8 +99,8 @@ public final class LaowuCommands {
 					Cat b = cats.get(1);
 					a.setOrderedToSit(false);
 					b.setOrderedToSit(false);
-					((LaowuCatAccess) a).laowu$startCatDuel(b, true, 110);
-					((LaowuCatAccess) b).laowu$startCatDuel(a, true, 110);
+					((LaowuCatAccess) a).laowu$startCatDuel(b, true, 160);
+					((LaowuCatAccess) b).laowu$startCatDuel(a, true, 160);
 					ctx.getSource().sendSuccess(() -> Component.literal("两只基米开始歪头斜眼吴叫对峙前摇啦喵！"), false);
 					return 1;
 				}))

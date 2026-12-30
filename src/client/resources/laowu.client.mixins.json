@@ -5,7 +5,10 @@
   "client": [
     "CatRendererMixin",
     "AdultFelineModelMixin",
-    "BabyFelineModelMixin"
+    "BabyFelineModelMixin",
+    "AvatarRendererMixin",
+    "HumanoidModelMixin",
+    "FirstPersonHandsAndItemsRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

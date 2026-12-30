@@ -97,8 +97,9 @@ class CombatEvaluatorAndV110Test {
 
 	@Test
 	void v120ActionStatesSoundsRecipesAnd9TutorialAdvancementsAreComplete() throws Exception {
-		// 16 action states (including STANDOFF & CARRIED) with 4 distinct duel entry animations
-		assertEquals(16, LaowuActionState.values().length);
+		// 17 action states (including STANDOFF, CARRIED & EARTH_SLAM) with 4 distinct duel entry animations
+		assertEquals(17, LaowuActionState.values().length);
+		assertTrue(LaowuActionState.EARTH_SLAM.isCombatAction(), "EARTH_SLAM must be a combat action");
 		int entryCount = 0;
 		for (LaowuActionState st : LaowuActionState.values()) {
 			assertEquals(st, LaowuActionState.byId(st.id()));
@@ -110,7 +111,7 @@ class CombatEvaluatorAndV110Test {
 		try (InputStream in = getClass().getResourceAsStream("/assets/laowu/sounds.json")) {
 			assertNotNull(in, "Missing sounds.json");
 			JsonObject root = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject();
-			assertTrue(root.size() >= 13, "Expected >=13 sound events, got " + root.size());
+			assertTrue(root.size() >= 14, "Expected >=14 sound events, got " + root.size());
 			int totalFiles = 0;
 			for (Map.Entry<String, JsonElement> entry : root.entrySet()) {
 				for (JsonElement s : entry.getValue().getAsJsonObject().getAsJsonArray("sounds")) {
@@ -123,7 +124,7 @@ class CombatEvaluatorAndV110Test {
 					}
 				}
 			}
-			assertEquals(48, totalFiles, "Expected all 48 OGG sound files to be referenced and valid");
+			assertEquals(62, totalFiles, "Expected all 62 OGG sound files to be referenced and valid");
 		}
 
 		// Verify all 11 vanilla tutorial advancements & 3 recipes exist and parse cleanly
