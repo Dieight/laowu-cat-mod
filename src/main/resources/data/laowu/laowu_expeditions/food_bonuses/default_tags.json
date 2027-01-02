@@ -1,0 +1,76 @@
+{
+  "entries": [
+    {
+      "tag": "c:foods/cooked_fish",
+      "duration_multiplier": 0.84,
+      "bonus_rolls": 1,
+      "rare_chance_bonus": 0.14,
+      "laowu_delta": -3,
+      "favored_terrain": "waterside",
+      "favored_extra_rare_bonus": 0.12,
+      "flavor_key": "laowu.food.fish_cooked",
+      "farmers_delight_special": false,
+      "provoke_food": false
+    },
+    {
+      "tag": "c:foods/raw_fish",
+      "duration_multiplier": 0.90,
+      "bonus_rolls": 0,
+      "rare_chance_bonus": 0.09,
+      "laowu_delta": -2,
+      "favored_terrain": "waterside",
+      "favored_extra_rare_bonus": 0.10,
+      "flavor_key": "laowu.food.fish_fresh",
+      "farmers_delight_special": false,
+      "provoke_food": false
+    },
+    {
+      "tag": "c:foods/soup",
+      "duration_multiplier": 0.80,
+      "bonus_rolls": 1,
+      "rare_chance_bonus": 0.18,
+      "laowu_delta": -3,
+      "favored_terrain": "highland",
+      "favored_extra_rare_bonus": 0.12,
+      "flavor_key": "laowu.food.warm_stew",
+      "farmers_delight_special": false,
+      "provoke_food": false
+    },
+    {
+      "tag": "c:foods/berry",
+      "duration_multiplier": 0.88,
+      "bonus_rolls": 0,
+      "rare_chance_bonus": 0.08,
+      "laowu_delta": -3,
+      "favored_terrain": "highland",
+      "favored_extra_rare_bonus": 0.10,
+      "flavor_key": "laowu.food.berries",
+      "farmers_delight_special": false,
+      "provoke_food": false
+    },
+    {
+      "tag": "c:foods/cooked_meat",
+      "duration_multiplier": 0.86,
+      "bonus_rolls": 1,
+      "rare_chance_bonus": 0.11,
+      "laowu_delta": 1,
+      "favored_terrain": "lowland",
+      "favored_extra_rare_bonus": 0.08,
+      "flavor_key": "laowu.food.hearty_meat",
+      "farmers_delight_special": false,
+      "provoke_food": false
+    },
+    {
+      "tag": "c:foods/pie",
+      "duration_multiplier": 0.83,
+      "bonus_rolls": 1,
+      "rare_chance_bonus": 0.14,
+      "laowu_delta": -4,
+      "favored_terrain": "lowland",
+      "favored_extra_rare_bonus": 0.08,
+      "flavor_key": "laowu.food.sweet_feast",
+      "farmers_delight_special": false,
+      "provoke_food": false
+    }
+  ]
+}

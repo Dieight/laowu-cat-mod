@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "  F",
+    " ST",
+    "S  "
+  ],
+  "key": {
+    "S": "minecraft:stick",
+    "T": "minecraft:string",
+    "F": "minecraft:feather"
+  },
+  "result": {
+    "id": "laowu:cat_teaser",
+    "count": 1
+  }
+}

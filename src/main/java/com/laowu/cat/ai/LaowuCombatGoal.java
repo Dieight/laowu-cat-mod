@@ -240,7 +240,7 @@ public final class LaowuCombatGoal extends Goal {
 		if (!(cat.level() instanceof ServerLevel serverLevel)) {
 			return;
 		}
-		float baseDamage = 1.5F + LaowuTemperament.meleeDamageBonus(laowu);
+		float baseDamage = LaowuTemperament.scaleCombatDamage(1.5F) + LaowuTemperament.meleeDamageBonus(laowu);
 		float totalDamage = baseDamage * damageMultiplier;
 		if (target instanceof Cat targetCat) {
 			totalDamage = LaowuCombatEvaluator.clampNonLethalDuelDamage(

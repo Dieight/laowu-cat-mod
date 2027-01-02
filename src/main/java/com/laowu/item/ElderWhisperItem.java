@@ -101,7 +101,8 @@ public final class ElderWhisperItem extends Item {
 			player.sendOverlayMessage(Component.translatable("laowu.whisper.single", name).withStyle(ChatFormatting.AQUA));
 		} else if (adults.size() >= 2) {
 			int pairs = 0;
-			int standoff = 150 + level.getRandom().nextInt(35); // 7.5s - 9.25s classic extended standoff!
+			int rawStandoff = 150 + level.getRandom().nextInt(35); // 7.5s - 9.25s classic extended standoff!
+			int standoff = Math.max(40, Math.round(rawStandoff * com.laowu.config.LaowuConfig.get().duelStandoffMultiplier()));
 			for (int i = 0; i + 1 < adults.size(); i += 2) {
 				Cat a = adults.get(i);
 				Cat b = adults.get(i + 1);

@@ -10,6 +10,7 @@ import com.laowu.client.gui.DispatchBoardScreen;
 import com.laowu.client.render.CatExpeditionPackLayer;
 import com.laowu.client.render.CatExpeditionPackModel;
 import com.laowu.client.render.DispatchBoardRenderer;
+import com.laowu.client.render.PlayerCarryRenderData;
 import com.laowu.nest.CatNestMenu;
 import com.laowu.network.LaowuNetworking;
 import net.fabricmc.api.ClientModInitializer;
@@ -79,9 +80,13 @@ public final class LaowuClientMod implements ClientModInitializer {
 				}
 			});
 		});
+		ClientPlayNetworking.registerGlobalReceiver(LaowuNetworking.ThrowSwingPayload.TYPE, (payload, context) -> {
+			context.client().execute(() -> PlayerCarryRenderData.triggerThrowSwing(payload.playerEntityId()));
+		});
 
 		// Empty-hand right-click in open air while carrying a cat -> toss forward (or sneak to put down gently)!
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+			PlayerCarryRenderData.tickThrowSwings();
 			if (carryThrowDebounceTicks > 0) {
 				carryThrowDebounceTicks--;
 			}

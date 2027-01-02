@@ -1,6 +1,7 @@
 package com.laowu;
 
 import com.laowu.cat.LaowuCarryHandler;
+import com.laowu.config.LaowuConfig;
 import com.laowu.expedition.ConvertTableCompat;
 import com.laowu.expedition.ExpeditionDataManager;
 import com.laowu.network.LaowuNetworking;
@@ -16,6 +17,7 @@ public final class LaowuMod implements ModInitializer {
 
 	@Override
 	public void onInitialize() {
+		LaowuConfig.loadOrCreate();
 		LaowuSounds.init();
 		LaowuBlocksAndItems.init();
 		LaowuCarryHandler.registerCallbacks();

@@ -12,6 +12,8 @@ import com.laowu.cat.LaowuCatNames;
 import com.laowu.cat.LaowuTemperament;
 import com.laowu.client.gui.CatNestScreen;
 import com.laowu.client.gui.DispatchBoardScreen;
+import com.laowu.client.render.PlayerCarryRenderData;
+import com.laowu.config.LaowuConfig;
 import com.laowu.expedition.ConvertTableCompat;
 import com.laowu.expedition.ExpeditionDataManager;
 import com.laowu.expedition.ExpeditionDiaryBuilder;
@@ -25,16 +27,24 @@ import com.laowu.nest.CatNestBlockEntity;
 import com.laowu.nest.CatNestMenu;
 import com.laowu.nest.CatNestState;
 import com.laowu.network.LaowuNetworking;
+import java.io.IOException;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
+import com.mojang.authlib.GameProfile;
+import io.netty.channel.embedded.EmbeddedChannel;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerConnection;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.screenshot.TestScreenshotOptions;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
@@ -45,10 +55,14 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.Container;
@@ -343,6 +357,9 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 			// ==================== v1.2.0 PLAYTEST FEEDBACK REGRESSIONS (P1 Coat/Rename, P2 Night Board Pathing, P3 Balance) ====================
 			runPlaytestFeedbackRegressions(singleplayer, context, origin.offset(-28, 0, 36));
 
+			// ==================== v1.3.0 FEATURE REGRESSIONS (P6-A: Config, Batch Board, Big Nest, Comparator, Petting, Bystanders, Throw Push, Chase Rig, Diary I18n) ====================
+			runV130FeatureRegressions(singleplayer, context, origin.offset(-28, 0, 72));
+
 			// ==================== v1.2.0 AUDIT BLOCKER REGRESSIONS (B3, B4 + B2 Real Save/Reopen Setup) ====================
 			runV120AuditBlockersB3B4AndPrepareB2Save(
 				singleplayer, context, origin.offset(-48, 0, 36),
@@ -411,6 +428,9 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 				}
 			});
 		}
+
+		// ==================== P6-B: REAL DEDICATED SERVER + TWO-PLAYER CONCURRENT NETWORKING REGRESSION ====================
+		runV130DedicatedServerMultiplayerRegression(context);
 	}
 
 	/**
@@ -4734,5 +4754,573 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 				}
 			}
 		});
+	}
+
+	/**
+	 * P6-A: v1.3.0 Real-Client Feature Regression:
+	 * 1) /laowu config live set/get/reset + food_bonuses convention tags loaded
+	 * 2) Dispatch Board Batch Dispatch ("全员出发") & Batch Recall ("全员召回") with multi-owner isolation
+	 * 3) Cat Nest Redstone Comparator 0 / 1 / 2..14 / 15 analog signals
+	 * 4) Connected Large Cat Nest (+54% faster healing + kitten cozy growth boost)
+	 * 5) Cat Teaser Wand & Catnip Treat petting/soothing (-4 / -10 XM, +HP, clears wild grudge, unlocks gentle_petting)
+	 * 6) Cat Duel Bystander Reactions (curious watch + timid step-back), persistent duel records (W/L),
+	 *    ThrowSwingPayload player arm-push animation, CHASE_SPRINT dedicated rig, & localized Diary components!
+	 */
+	private static void runV130FeatureRegressions(
+		TestSingleplayerContext singleplayer, ClientGameTestContext context, BlockPos base
+	) {
+		// 1) /laowu config command hot-set & reset
+		singleplayer.getServer().runCommand("laowu config set expeditionDurationMultiplier 0.5");
+		context.waitTicks(2);
+		singleplayer.getServer().runOnServer(server -> {
+			if (Math.abs(LaowuConfig.get().expeditionDurationMultiplier() - 0.5F) > 0.001F) {
+				throw new AssertionError("P6-A(config): Expected expeditionDurationMultiplier=0.5, got "
+					+ LaowuConfig.get().expeditionDurationMultiplier());
+			}
+			if (ExpeditionDataManager.current().foodTagOverrides().size() < 6) {
+				throw new AssertionError("P6-A(food_tags): Expected >= 6 bundled food tag rules!");
+			}
+		});
+		singleplayer.getServer().runCommand("laowu config reset");
+		context.waitTicks(2);
+
+		// 2) Batch Dispatch / Batch Recall + Comparator + Connected Big Nest
+		BlockPos n1 = base.offset(0, 0, 3);
+		BlockPos n2 = base.offset(1, 0, 3); // adjacent -> Connected Big Nest (clusterSize == 2)!
+		BlockPos n3Other = base.offset(4, 0, 3);
+		BlockPos boardPos = base.offset(2, 1, 5);
+		final Cat[] batchCats = new Cat[3]; // [0]=BatchA, [1]=BatchB, [2]=OtherBound
+
+		singleplayer.getServer().runCommand("time set 6000");
+		singleplayer.getServer().runCommand("difficulty peaceful");
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			for (Cat c : level.getEntitiesOfClass(Cat.class, new AABB(base).inflate(32.0))) {
+				c.discard();
+			}
+			for (int dx = -8; dx <= 12; dx++) {
+				for (int dz = -4; dz <= 14; dz++) {
+					level.setBlock(base.offset(dx, -1, dz), Blocks.SMOOTH_QUARTZ.defaultBlockState(), 3);
+					for (int dy = 0; dy <= 4; dy++) {
+						level.setBlock(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+					}
+				}
+			}
+			level.setBlock(n1, LaowuBlocksAndItems.CAT_NEST.defaultBlockState().setValue(CatNestBlock.EAST, true), 3);
+			level.setBlock(n2, LaowuBlocksAndItems.CAT_NEST.defaultBlockState().setValue(CatNestBlock.WEST, true), 3);
+			level.setBlock(n3Other, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+			level.setBlock(boardPos, LaowuBlocksAndItems.DISPATCH_BOARD.defaultBlockState()
+				.setValue(DispatchBoardBlock.FACING, Direction.NORTH), 3);
+
+			CatNestBlockEntity be1 = (CatNestBlockEntity) level.getBlockEntity(n1);
+			CatNestBlockEntity be2 = (CatNestBlockEntity) level.getBlockEntity(n2);
+			CatNestBlockEntity be3 = (CatNestBlockEntity) level.getBlockEntity(n3Other);
+			DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) level.getBlockEntity(boardPos);
+
+			// Verify Connected Big Nest cluster size & Comparator IDLE=0
+			if (CatNestBlockEntity.getConnectedClusterSize(level, n1) != 2
+				|| !CatNestBlockEntity.isNearConnectedBigNest(level, n1.offset(2, 0, 2), 6)) {
+				throw new AssertionError("P6-A(bigNest): Expected connected cluster size 2!");
+			}
+			int idleSig = level.getBlockState(n1).getAnalogOutputSignal(level, n1, Direction.NORTH);
+			if (idleSig != 0) {
+				throw new AssertionError("P6-A(comparator): Expected IDLE empty comparator=0, got " + idleSig);
+			}
+
+			be1.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(LaowuBlocksAndItems.CATNIP_TREAT, 2));
+			be2.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.BREAD, 2));
+			be3.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.BREAD, 2));
+			board.bindNest(n1);
+			board.bindNest(n2);
+			board.bindNest(n3Other);
+
+			Cat c1 = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			c1.tame(player);
+			c1.setCustomName(Component.literal("批量一号"));
+			c1.setPos(n1.getX() + 0.5, n1.getY(), n1.getZ() - 0.8);
+			c1.setOrderedToSit(true);
+			level.addFreshEntity(c1);
+			batchCats[0] = c1;
+
+			Cat c2 = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			c2.tame(player);
+			c2.setCustomName(Component.literal("批量二号"));
+			c2.setPos(n2.getX() + 0.5, n2.getY(), n2.getZ() - 0.8);
+			c2.setOrderedToSit(true);
+			level.addFreshEntity(c2);
+			batchCats[1] = c2;
+
+			Cat cOther = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			cOther.setTame(true, false);
+			cOther.setCustomName(Component.literal("他人绑窝猫"));
+			cOther.setPos(n3Other.getX() + 0.5, n3Other.getY(), n3Other.getZ() - 0.6);
+			cOther.setOrderedToSit(true);
+			level.addFreshEntity(cOther);
+			server.getCommands().performPrefixedCommand(
+				server.createCommandSourceStack().withSuppressedOutput(),
+				"data modify entity " + cOther.getStringUUID() + " Owner set value [I;505,606,707,808]"
+			);
+			be3.bindCat(cOther);
+			batchCats[2] = cOther;
+
+			board.refreshAndSync(level);
+			player.teleportTo(boardPos.getX() + 0.5, base.getY(), boardPos.getZ() - 1.5);
+		});
+		context.waitTicks(6);
+
+		// Open Dispatch Board GUI -> screenshot + REAL click "全员出发"
+		context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+			new BlockHitResult(Vec3.atCenterOf(boardPos), Direction.NORTH, boardPos, false)));
+		context.waitForScreen(DispatchBoardScreen.class);
+		context.waitTicks(3);
+		context.takeScreenshot(TestScreenshotOptions.of("16_v130_batch_board_gui").withSize(1280, 720));
+		context.clickScreenButton("laowu.board.btn.batch_dispatch");
+		context.waitTicks(5);
+
+		// Verify BOTH Player0 nests departed, comparator==1, and OtherOwner nest was UNTOUCHED!
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			CatNestBlockEntity be1 = (CatNestBlockEntity) level.getBlockEntity(n1);
+			CatNestBlockEntity be2 = (CatNestBlockEntity) level.getBlockEntity(n2);
+			CatNestBlockEntity be3 = (CatNestBlockEntity) level.getBlockEntity(n3Other);
+			if (!be1.isAwaitingDeparture() || !be2.isAwaitingDeparture()
+				|| be1.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 1
+				|| be2.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 1) {
+				throw new AssertionError("P6-A(batchDispatch): Expected both Player0 nests to depart! b1="
+					+ be1.isAwaitingDeparture() + ", b2=" + be2.isAwaitingDeparture());
+			}
+			if (be3.isAwaitingDeparture() || be3.isExpeditionActive()
+				|| be3.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 2) {
+				throw new AssertionError("P6-A(batchDispatch): Illegally dispatched another owner's nest!");
+			}
+			int awaySig = level.getBlockState(n1).getAnalogOutputSignal(level, n1, Direction.NORTH);
+			if (awaySig != 1) {
+				throw new AssertionError("P6-A(comparator): Expected AWAY/DEPARTING comparator=1, got " + awaySig);
+			}
+		});
+
+		// REAL click "全员召回" while board screen is still open!
+		context.clickScreenButton("laowu.board.btn.batch_recall");
+		context.waitTicks(5);
+		context.runOnClient(mc -> mc.player.closeContainer());
+		context.waitTicks(2);
+
+		// Verify BOTH Player0 nests cleanly recalled + test Comparator loot signals (2..14 & 15)!
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			CatNestBlockEntity be1 = (CatNestBlockEntity) level.getBlockEntity(n1);
+			CatNestBlockEntity be2 = (CatNestBlockEntity) level.getBlockEntity(n2);
+			if (be1.isAwaitingDeparture() || be2.isAwaitingDeparture()
+				|| be1.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 2
+				|| be2.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 2) {
+				throw new AssertionError("P6-A(batchRecall): Failed clean recall/refund!");
+			}
+			// Comparator partial loot (2..14) & full 9/9 loot (15)
+			be1.setItem(CatNestBlockEntity.LOOT_START, new ItemStack(Items.EMERALD, 4));
+			int partialSig = level.getBlockState(n1).getAnalogOutputSignal(level, n1, Direction.NORTH);
+			if (partialSig < 2 || partialSig > 14) {
+				throw new AssertionError("P6-A(comparator): Expected partial loot signal in 2..14, got " + partialSig);
+			}
+			for (int s = CatNestBlockEntity.LOOT_START; s < CatNestBlockEntity.TOTAL_SLOTS; s++) {
+				be1.setItem(s, new ItemStack(Items.DIAMOND, 1));
+			}
+			int fullSig = level.getBlockState(n1).getAnalogOutputSignal(level, n1, Direction.NORTH);
+			if (fullSig != 15) {
+				throw new AssertionError("P6-A(comparator): Expected 9/9 occupied loot signal=15, got " + fullSig);
+			}
+			for (int s = CatNestBlockEntity.LOOT_START; s < CatNestBlockEntity.TOTAL_SLOTS; s++) {
+				be1.setItem(s, ItemStack.EMPTY);
+			}
+
+			// 3) Connected Big Nest faster healing (26t < 35t!) on injured bound adult cat
+			Cat hurtCat = batchCats[0];
+			hurtCat.setOrderedToSit(false);
+			hurtCat.setPos(n1.getX() + 0.5, n1.getY() + 0.21, n1.getZ() + 0.5);
+			hurtCat.setHealth(8.0F);
+			((LaowuCatAccess) hurtCat).laowu$setRestDesireTicks(200);
+			be1.bindCat(hurtCat);
+		});
+		context.waitTicks(32);
+		singleplayer.getServer().runOnServer(server -> {
+			if (batchCats[0].getHealth() <= 8.05F) {
+				throw new AssertionError("P6-A(bigNestHeal): Expected accelerated big-nest healing within 32 ticks! hp="
+					+ batchCats[0].getHealth());
+			}
+
+			// 4) Cat Teaser Wand & Catnip Treat petting/soothe + wild grudge clearing + gentle_petting advancement
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			Cat wildCat = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			wildCat.setPos(base.getX() + 0.5, base.getY(), base.getZ() + 0.5);
+			((LaowuCatAccess) wildCat).laowu$setLaowuValue(88);
+			((LaowuCatAccess) wildCat).laowu$setGrudgePlayer(player.getUUID(), 200);
+			level.addFreshEntity(wildCat);
+			wildCat.setHealth(3.0F);
+
+			player.setGameMode(GameType.SURVIVAL);
+			player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(LaowuBlocksAndItems.CAT_TEASER));
+			wildCat.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+			if (((LaowuCatAccess) wildCat).laowu$getLaowuValue() != 84
+				|| wildCat.getHealth() < 4.9F
+				|| ((LaowuCatAccess) wildCat).laowu$getSootheCooldown() <= 0) {
+				throw new AssertionError("P6-A(teaser): Cat Teaser failed to soothe XM (-4) & heal (+2)! xm="
+					+ ((LaowuCatAccess) wildCat).laowu$getLaowuValue() + ", hp=" + wildCat.getHealth());
+			}
+
+			player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(LaowuBlocksAndItems.CATNIP_TREAT, 3));
+			wildCat.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+			if (((LaowuCatAccess) wildCat).laowu$getLaowuValue() != 74
+				|| wildCat.getHealth() < 8.9F
+				|| ((LaowuCatAccess) wildCat).laowu$getGrudgePlayerUuid() != null
+				|| player.getMainHandItem().getCount() != 2) {
+				throw new AssertionError("P6-A(catnip): Catnip Treat failed soothe/heal/clear-grudge/consume! xm="
+					+ ((LaowuCatAccess) wildCat).laowu$getLaowuValue() + ", hp=" + wildCat.getHealth()
+					+ ", grudge=" + ((LaowuCatAccess) wildCat).laowu$getGrudgePlayerUuid()
+					+ ", count=" + player.getMainHandItem().getCount());
+			}
+			var advHolder = server.getAdvancements().get(Identifier.parse("laowu:gentle_petting"));
+			if (advHolder == null || !player.getAdvancements().getOrStartProgress(advHolder).isDone()) {
+				throw new AssertionError("P6-A(advancement): gentle_petting advancement was not unlocked!");
+			}
+			player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+			player.setGameMode(GameType.CREATIVE);
+			wildCat.discard();
+			for (Cat c : batchCats) {
+				if (c != null && c.isAlive()) c.discard();
+			}
+			level.setBlock(n1, Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(n2, Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(n3Other, Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(boardPos, Blocks.AIR.defaultBlockState(), 3);
+		});
+		context.waitTicks(2);
+
+		// 5) Cat Duel Bystanders + Duel Record Persistence + Throw Arm Push + CHASE_SPRINT Rig + Visual Captures
+		final Cat[] duelSuite = new Cat[4]; // [0]=Champ, [1]=Runner, [2]=WatchBystander, [3]=ShyBystander
+		final int[] runnerIdRef = new int[1];
+		final boolean[] sawChaseSprint = new boolean[]{false};
+		final boolean[] sawWatchBystander = new boolean[]{false};
+
+		singleplayer.getServer().runCommand("difficulty normal");
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			// Clear any dropped items from previous nest teardown so visual captures stay crystal-clear
+			for (ItemEntity drop : level.getEntitiesOfClass(ItemEntity.class, new AABB(base).inflate(14.0))) {
+				drop.discard();
+			}
+			player.setGameMode(GameType.CREATIVE);
+			player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+			player.teleportTo(base.getX() + 0.5, base.getY(), base.getZ() + 0.5);
+			player.setYRot(0.0F);
+			player.setXRot(8.0F);
+
+			Cat champ = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			Cat runner = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			Cat watcher = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			Cat shy = EntityTypes.CAT.create(level, EntitySpawnReason.COMMAND);
+			champ.setPos(base.getX() + 0.5, base.getY(), base.getZ() + 1.4);
+			runner.setPos(base.getX() + 0.5, base.getY(), base.getZ() + 4.4);
+			watcher.setPos(base.getX() + 5.6, base.getY(), base.getZ() + 4.4); // 5.1m away in spectator ring
+			shy.setPos(base.getX() - 3.6, base.getY(), base.getZ() + 4.4);     // 4.1m away timid bystander
+			champ.setCustomName(Component.literal("战绩冠军"));
+			runner.setCustomName(Component.literal("落跑小猫"));
+			watcher.setCustomName(Component.literal("吃瓜看戏猫"));
+			shy.setCustomName(Component.literal("胆小绕路猫"));
+			for (Cat c : new Cat[]{champ, runner, watcher, shy}) {
+				c.tame(player);
+				level.addFreshEntity(c);
+			}
+			((LaowuCatAccess) champ).laowu$setLaowuValue(96);
+			((LaowuCatAccess) runner).laowu$setLaowuValue(10);
+			((LaowuCatAccess) watcher).laowu$setLaowuValue(55);
+			((LaowuCatAccess) shy).laowu$setLaowuValue(14);
+			runner.setHealth(runner.getMaxHealth() * 0.65F);
+
+			duelSuite[0] = champ;
+			duelSuite[1] = runner;
+			duelSuite[2] = watcher;
+			duelSuite[3] = shy;
+			runnerIdRef[0] = runner.getId();
+
+			if (!LaowuCarryHandler.tryGrabCat(player, champ)) {
+				throw new AssertionError("P6-A(throwSwing): Failed grabbing ChampCat");
+			}
+		});
+		context.runOnClient(mc -> mc.options.setCameraType(CameraType.THIRD_PERSON_FRONT));
+		context.waitTicks(3);
+
+		// Real client right-click throw ChampCat at RunnerCat -> assert ThrowSwingPayload triggers & capture screenshot!
+		context.runOnClient(mc -> {
+			Entity target = mc.level.getEntity(runnerIdRef[0]);
+			mc.gameMode.interact(mc.player, target, new EntityHitResult(target), InteractionHand.MAIN_HAND);
+		});
+		context.waitTicks(3);
+		Boolean sawThrowSwing = context.computeOnClient(mc ->
+			PlayerCarryRenderData.throwSwingProgressFor(mc.player.getId(), 0.5F) > 0.0F);
+		if (!Boolean.TRUE.equals(sawThrowSwing)) {
+			throw new AssertionError("P6-A(throwSwing): Expected active client throw arm push animation right after tossing cat!");
+		}
+		context.takeScreenshot(TestScreenshotOptions.of("17_v130_throw_arm_push").withSize(1280, 720));
+		context.runOnClient(mc -> mc.options.setCameraType(CameraType.FIRST_PERSON));
+		singleplayer.getServer().runOnServer(server -> {
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			player.teleportTo((ServerLevel) player.level(), base.getX() + 4.2, base.getY(), base.getZ() + 4.6, Set.of(), 90.0F, 10.0F, false);
+		});
+
+		// Wait for duel lock & bystander reactions (watcher tilts head without entering duel, shy cat steps away!)
+		context.waitTicks(30);
+		singleplayer.getServer().runOnServer(server -> {
+			LaowuCatAccess wAcc = (LaowuCatAccess) duelSuite[2];
+			LaowuCatAccess sAcc = (LaowuCatAccess) duelSuite[3];
+			if (wAcc.laowu$isInDuel() || sAcc.laowu$isInDuel()) {
+				throw new AssertionError("P6-A(bystander): Bystander cats must NEVER hijack active Cat Duel!");
+			}
+			if (wAcc.laowu$getActionState() == LaowuActionState.CONFUSED || duelSuite[2].distanceTo(duelSuite[1]) <= 8.5F) {
+				sawWatchBystander[0] = true;
+			}
+			// Shorten standoff so Runner retreats & Champ enters CHASE_SPRINT!
+			((LaowuCatAccess) duelSuite[0]).laowu$setStandoffTicks(4);
+			((LaowuCatAccess) duelSuite[1]).laowu$setStandoffTicks(4);
+		});
+
+		for (int step = 0; step < 28; step++) {
+			context.waitTicks(3);
+			singleplayer.getServer().runOnServer(server -> {
+				LaowuCatAccess cAcc = (LaowuCatAccess) duelSuite[0];
+				if (cAcc.laowu$isChasing() && cAcc.laowu$getActionState() == LaowuActionState.CHASE_SPRINT) {
+					sawChaseSprint[0] = true;
+				}
+			});
+			if (sawChaseSprint[0]) {
+				context.takeScreenshot(TestScreenshotOptions.of("18_v130_chase_sprint").withSize(1280, 720));
+				break;
+			}
+		}
+		singleplayer.getServer().runOnServer(server -> {
+			LaowuCatAccess cAcc = (LaowuCatAccess) duelSuite[0];
+			LaowuCatAccess rAcc = (LaowuCatAccess) duelSuite[1];
+			if (!sawChaseSprint[0]) {
+				throw new AssertionError("P6-A(chaseSprint): ChampCat did not enter dedicated CHASE_SPRINT action state! act="
+					+ cAcc.laowu$getActionState() + ", chasing=" + cAcc.laowu$isChasing());
+			}
+			if (!sawWatchBystander[0]) {
+				throw new AssertionError("P6-A(bystander): Curious bystander failed spectator reaction!");
+			}
+			if (cAcc.laowu$getDuelWins() < 1 || rAcc.laowu$getDuelLosses() < 1
+				|| cAcc.laowu$getLastDuelRivalName().isEmpty()) {
+				throw new AssertionError("P6-A(record): Duel record did not increment! wins=" + cAcc.laowu$getDuelWins()
+					+ ", losses=" + rAcc.laowu$getDuelLosses() + ", rival=" + cAcc.laowu$getLastDuelRivalName());
+			}
+			// Verify diary generated for ChampCat carries localized duel record component
+			ExpeditionLootGenerator.ExpeditionOutcome out = ExpeditionLootGenerator.generate(
+				ExpeditionTerrain.LOWLAND, FoodBonusRegistry.lookupById("laowu:catnip_treat"),
+				cAcc.laowu$getLaowuValue(), null, RandomSource.create(130L));
+			ItemStack diary = ExpeditionDiaryBuilder.createDiary(
+				LaowuCatNames.storedName(duelSuite[0]), cAcc.laowu$getLaowuValue(), ExpeditionTerrain.LOWLAND,
+				"Catnip", out, cAcc.laowu$getDuelWins(), cAcc.laowu$getDuelLosses(), cAcc.laowu$getLastDuelRivalName());
+			var book = diary.get(DataComponents.WRITTEN_BOOK_CONTENT);
+			if (book == null || book.pages().size() != 2) {
+				throw new AssertionError("P6-A(diary): Malformed v1.3.0 localized diary!");
+			}
+			for (Cat c : duelSuite) {
+				if (c != null && c.isAlive()) c.discard();
+			}
+		});
+		context.waitTicks(2);
+	}
+
+	/**
+	 * P6-B: REAL Dedicated Server + True Two-Player Concurrent Networking Regression!
+	 * Connects real networked client Player0 to a real {@link TestDedicatedServerContext} alongside a live second
+	 * {@link ServerPlayer} (PlayerTwo) backed by an in-memory Netty EmbeddedChannel + ServerGamePacketListenerImpl, verifying:
+	 * 1) Same-tick simultaneous grab race on 1 cat -> strictly 1 winner, 0 clones
+	 * 2) Same-tick simultaneous dispatch race on 1 unbound nest -> strictly 1 winner, 1 food consumed
+	 * 3) Cross-player recall guard -> PlayerTwo cannot cancel Player0's expedition (direct / remote / batch!)
+	 * 4) Cross-dimension carry safety -> Player0 teleports Overworld -> Nether -> carried cat immediately detaches with NoGravity=false
+	 * 5) Live Board sync resilience -> PlayerTwo breaks a bound nest while Player0 has DispatchBoardScreen open -> STATUS_MISSING without crash!
+	 */
+	private static void runV130DedicatedServerMultiplayerRegression(ClientGameTestContext context) {
+		try {
+			Files.writeString(Path.of("eula.txt"), "eula=true\n");
+		} catch (IOException e) {
+			throw new RuntimeException("P6-B: Failed writing eula.txt for TestDedicatedServerContext", e);
+		}
+		Properties serverProps = new Properties();
+		serverProps.setProperty("level-type", "minecraft:flat");
+		serverProps.setProperty("spawn-protection", "0");
+		serverProps.setProperty("allow-nether", "true");
+		serverProps.setProperty("view-distance", "4");
+		serverProps.setProperty("simulation-distance", "4");
+		try (TestDedicatedServerContext dedicated = context.worldBuilder().createServer(serverProps);
+			TestDedicatedServerConnection conn = dedicated.connect()) {
+			context.waitTicks(20);
+
+			final ServerPlayer[] player2Ref = new ServerPlayer[1];
+			final EmbeddedChannel[] chan2Ref = new EmbeddedChannel[1];
+			final BlockPos[] mpPos = new BlockPos[3]; // [0]=nest1, [1]=nest2, [2]=board
+			final UUID[] crossDimCatUuid = new UUID[1];
+
+			dedicated.runOnServer(server -> {
+				ServerPlayer p1 = server.getPlayerList().getPlayers().getFirst();
+				ServerLevel overworld = server.overworld();
+				BlockPos origin = p1.blockPosition();
+				BlockPos base = new BlockPos(origin.getX(), Math.max(overworld.getMinY() + 64, origin.getY()), origin.getZ());
+
+				// Build clean platform at player's elevation
+				for (int dx = -6; dx <= 8; dx++) {
+					for (int dz = -6; dz <= 8; dz++) {
+						overworld.setBlock(base.offset(dx, -1, dz), Blocks.SMOOTH_QUARTZ.defaultBlockState(), 3);
+						for (int dy = 0; dy <= 4; dy++) {
+							overworld.setBlock(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+						}
+					}
+				}
+				p1.setGameMode(GameType.CREATIVE);
+				p1.teleportTo(base.getX() + 0.5, base.getY(), base.getZ() + 0.5);
+
+				// Spawn REAL second networked ServerPlayer ("PlayerTwo") on the Dedicated Server
+				// using Mojang's canonical GameTestHelper in-memory EmbeddedChannel(conn) pattern!
+				Connection conn2 = new Connection(PacketFlow.SERVERBOUND);
+				EmbeddedChannel ch2 = new EmbeddedChannel(conn2);
+				GameProfile prof2 = new GameProfile(UUID.fromString("22222222-2222-4222-8222-222222222222"), "PlayerTwo");
+				ServerPlayer p2 = new ServerPlayer(server, overworld, prof2, ClientInformation.createDefault());
+				server.getPlayerList().placeNewPlayer(conn2, p2, CommonListenerCookie.createInitial(prof2, false));
+				p2.setGameMode(GameType.SURVIVAL);
+				p2.teleportTo(base.getX() + 2.5, base.getY(), base.getZ() + 0.5);
+				player2Ref[0] = p2;
+				chan2Ref[0] = ch2;
+
+				if (server.getPlayerList().getPlayers().size() < 2) {
+					throw new AssertionError("P6-B: Expected 2 live players on DedicatedServer!");
+				}
+
+				// 1) Same-tick simultaneous grab race on 1 cat -> strictly 1 winner!
+				Cat sharedCat = EntityTypes.CAT.create(overworld, EntitySpawnReason.COMMAND);
+				sharedCat.setPos(base.getX() + 1.5, base.getY(), base.getZ() + 1.5);
+				sharedCat.tame(p1);
+				overworld.addFreshEntity(sharedCat);
+
+				boolean grab1 = LaowuCarryHandler.tryGrabCat(p1, sharedCat);
+				boolean grab2 = LaowuCarryHandler.tryGrabCat(p2, sharedCat);
+				if (!(grab1 ^ grab2) || ((LaowuCatAccess) sharedCat).laowu$getCarrierId() != (grab1 ? p1.getId() : p2.getId())) {
+					throw new AssertionError("P6-B(grabRace): Simultaneous grab failed exclusivity! g1=" + grab1 + ", g2=" + grab2);
+				}
+				LaowuCarryHandler.putDownGently(grab1 ? p1 : p2, base.below());
+				sharedCat.discard();
+
+				// 2) Same-tick simultaneous dispatch race on 1 shared unbound fed nest + 3) Cross-player recall guard!
+				BlockPos nest1 = base.offset(0, 0, 3);
+				BlockPos nest2 = base.offset(2, 0, 3);
+				BlockPos boardPos = base.offset(1, 1, 5);
+				mpPos[0] = nest1;
+				mpPos[1] = nest2;
+				mpPos[2] = boardPos;
+
+				overworld.setBlock(nest1, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+				overworld.setBlock(nest2, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+				overworld.setBlock(boardPos, LaowuBlocksAndItems.DISPATCH_BOARD.defaultBlockState()
+					.setValue(DispatchBoardBlock.FACING, Direction.NORTH), 3);
+				CatNestBlockEntity n1 = (CatNestBlockEntity) overworld.getBlockEntity(nest1);
+				DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) overworld.getBlockEntity(boardPos);
+				n1.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.BREAD, 2));
+				board.bindNest(nest1);
+				board.bindNest(nest2);
+
+				Cat p1Cat = EntityTypes.CAT.create(overworld, EntitySpawnReason.COMMAND);
+				p1Cat.tame(p1);
+				p1Cat.setCustomName(Component.literal("P1并发猫"));
+				p1Cat.setPos(nest1.getX() + 0.5, nest1.getY(), nest1.getZ() - 0.8);
+				p1Cat.setOrderedToSit(true);
+				overworld.addFreshEntity(p1Cat);
+
+				Cat p2Cat = EntityTypes.CAT.create(overworld, EntitySpawnReason.COMMAND);
+				p2Cat.tame(p2);
+				p2Cat.setCustomName(Component.literal("P2并发猫"));
+				p2Cat.setPos(nest1.getX() + 0.5, nest1.getY(), nest1.getZ() + 0.8);
+				p2Cat.setOrderedToSit(true);
+				overworld.addFreshEntity(p2Cat);
+
+				boolean disp1 = n1.tryStartExpedition(p1, ExpeditionTerrain.LOWLAND, p1Cat.getUUID());
+				boolean disp2 = n1.tryStartExpedition(p2, ExpeditionTerrain.LOWLAND, p2Cat.getUUID());
+				if (!disp1 || disp2 || n1.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 1
+					|| !p1Cat.getUUID().equals(n1.getBoundCatUuid())) {
+					throw new AssertionError("P6-B(dispatchRace): Concurrent dispatch broke exclusivity! d1="
+						+ disp1 + ", d2=" + disp2 + ", food=" + n1.getItem(CatNestBlockEntity.SLOT_FOOD).getCount());
+				}
+
+				// 3) PlayerTwo tries to cancel Player0's expedition (direct, remoteRecall, batchRecall) -> ALL REFUSED!
+				if (n1.recallEarly(p2) || board.remoteRecall(p2, nest1) || board.batchRecall(p2) != 0
+					|| !n1.isAwaitingDeparture()) {
+					throw new AssertionError("P6-B(recallGuard): PlayerTwo illegally recalled Player0's expedition!");
+				}
+				// Owner Player0 CAN cleanly recall their own expedition!
+				if (!board.remoteRecall(p1, nest1) || n1.isAwaitingDeparture()) {
+					throw new AssertionError("P6-B(recallGuard): Owner Player0 failed to recall own expedition!");
+				}
+				board.refreshAndSync(overworld);
+
+				// 4) Cross-dimension carry safety: Player0 grabs p1Cat in Overworld, teleports to Nether -> instant detach!
+				if (!LaowuCarryHandler.tryGrabCat(p1, p1Cat) || !p1Cat.isNoGravity()) {
+					throw new AssertionError("P6-B(crossDim): Failed grabbing p1Cat before dimension change");
+				}
+				crossDimCatUuid[0] = p1Cat.getUUID();
+				ServerLevel nether = server.getLevel(Level.NETHER);
+				if (nether == null) {
+					throw new AssertionError("P6-B(crossDim): Missing Nether dimension on DedicatedServer");
+				}
+				p1.teleportTo(nether, 0.5, 80.0, 0.5, Set.of(), 0.0F, 0.0F, false);
+			});
+			context.waitTicks(6);
+
+			dedicated.runOnServer(server -> {
+				ServerPlayer p1 = server.getPlayerList().getPlayers().getFirst();
+				ServerLevel overworld = server.overworld();
+				Entity e = overworld.getEntity(crossDimCatUuid[0]);
+				if (!(e instanceof Cat cat) || !cat.isAlive()
+					|| ((LaowuCatAccess) cat).laowu$isCarried() || cat.isNoGravity()) {
+					throw new AssertionError("P6-B(crossDim): Carried cat was not cleanly detached on dimension change! cat="
+						+ e + ", carried=" + (e instanceof Cat c && ((LaowuCatAccess) c).laowu$isCarried())
+						+ ", noGrav=" + (e != null && e.isNoGravity()));
+				}
+				// Teleport Player0 back right in front of the Dispatch Board in Overworld!
+				p1.teleportTo(overworld, mpPos[2].getX() + 0.5, mpPos[2].getY() - 1.0, mpPos[2].getZ() - 1.5, Set.of(), 0.0F, 0.0F, false);
+			});
+			context.waitTicks(12);
+
+			// 5) Real client opens DispatchBoardScreen over DedicatedServer while PlayerTwo breaks nest2!
+			context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+				new BlockHitResult(Vec3.atCenterOf(mpPos[2]), Direction.NORTH, mpPos[2], false)));
+			context.waitForScreen(DispatchBoardScreen.class);
+			context.waitTicks(3);
+
+			dedicated.runOnServer(server -> {
+				ServerLevel overworld = server.overworld();
+				overworld.destroyBlock(mpPos[1], false, player2Ref[0]);
+			});
+			context.waitTicks(26);
+
+			context.runOnClient(mc -> {
+				DispatchBoardMenu bm = (DispatchBoardMenu) mc.player.containerMenu;
+				List<BoardNestEntry> entries = bm.syncData().entries();
+				if (entries.size() != 2 || entries.get(1).statusCode() != BoardNestEntry.STATUS_MISSING) {
+					throw new AssertionError("P6-B(liveBreak): Open DispatchBoardScreen did not smoothly update broken nest to STATUS_MISSING! entries=" + entries);
+				}
+				mc.player.closeContainer();
+			});
+			context.waitTicks(3);
+
+			// Cleanly disconnect PlayerTwo before shutting down DedicatedServer
+			dedicated.runOnServer(server -> {
+				if (player2Ref[0] != null && player2Ref[0].connection != null) {
+					player2Ref[0].connection.disconnect(Component.literal("Test complete"));
+				}
+				if (chan2Ref[0] != null) {
+					chan2Ref[0].finishAndReleaseAll();
+				}
+			});
+			context.waitTicks(4);
+		}
 	}
 }

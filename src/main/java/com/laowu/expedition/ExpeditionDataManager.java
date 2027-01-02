@@ -108,10 +108,15 @@ public final class ExpeditionDataManager extends SimplePreparableReloadListener<
 		}
 	}
 
+	public record FoodOverrideRule(String tagId, FoodEffect effect) {
+	}
+
 	public record DataSnapshot(
 		Map<ExpeditionTerrain, TerrainLootConfig> terrains,
 		List<LootEntry> roadsideCurios,
-		FrostConfig frost
+		FrostConfig frost,
+		Map<String, FoodEffect> foodExactOverrides,
+		List<FoodOverrideRule> foodTagOverrides
 	) {
 		public TerrainLootConfig terrainConfig(ExpeditionTerrain terrain) {
 			return terrains.getOrDefault(terrain, new TerrainLootConfig(terrain, List.of(), List.of(), List.of()));
@@ -150,8 +155,9 @@ public final class ExpeditionDataManager extends SimplePreparableReloadListener<
 	protected void apply(DataSnapshot prepared, ResourceManager resourceManager, ProfilerFiller profiler) {
 		activeSnapshot = prepared;
 		int totalBiomes = prepared.frost().biomesByTerrain().values().stream().mapToInt(List::size).sum();
-		LaowuMod.LOGGER.info("Loaded Laowu expedition datapack config: {} terrains, {} roadside curios, {} Frost biosphere records",
-			prepared.terrains().size(), prepared.roadsideCurios().size(), totalBiomes);
+		LaowuMod.LOGGER.info("Loaded Laowu expedition datapack config: {} terrains, {} roadside curios, {} Frost biosphere records, {} exact food overrides, {} tag food rules",
+			prepared.terrains().size(), prepared.roadsideCurios().size(), totalBiomes,
+			prepared.foodExactOverrides().size(), prepared.foodTagOverrides().size());
 	}
 
 	private static DataSnapshot parseFromResourceManager(ResourceManager resourceManager) {
@@ -160,6 +166,11 @@ public final class ExpeditionDataManager extends SimplePreparableReloadListener<
 		Map<ExpeditionTerrain, TerrainLootConfig> terrains = new EnumMap<>(defaults.terrains());
 		List<LootEntry> roadside = new ArrayList<>(defaults.roadsideCurios());
 		FrostConfig frost = defaults.frost();
+		Map<String, FoodEffect> foodExact = new LinkedHashMap<>(defaults.foodExactOverrides());
+		Map<String, FoodOverrideRule> foodTagsById = new LinkedHashMap<>();
+		for (FoodOverrideRule rule : defaults.foodTagOverrides()) {
+			foodTagsById.put(rule.tagId(), rule);
+		}
 
 		Map<Identifier, Resource> resources = resourceManager.listResources(BASE_FOLDER, id -> id.getPath().endsWith(".json"));
 		// Process deterministic order: laowu namespace first, then external datapack namespaces so overrides win cleanly
@@ -188,6 +199,8 @@ public final class ExpeditionDataManager extends SimplePreparableReloadListener<
 					if (cfg != null) {
 						terrains.put(cfg.terrain(), cfg);
 					}
+				} else if (path.startsWith(BASE_FOLDER + "/food_bonuses/") && path.endsWith(".json")) {
+					parseFoodBonusesFile(obj, foodExact, foodTagsById);
 				}
 			} catch (Exception e) {
 				LaowuMod.LOGGER.error("Failed to parse Laowu expedition datapack file {}: {}", id, e.getMessage());
@@ -197,7 +210,9 @@ public final class ExpeditionDataManager extends SimplePreparableReloadListener<
 		return new DataSnapshot(
 			Collections.unmodifiableMap(terrains),
 			List.copyOf(roadside),
-			frost
+			frost,
+			Collections.unmodifiableMap(foodExact),
+			List.copyOf(foodTagsById.values())
 		);
 	}
 
@@ -230,10 +245,19 @@ public final class ExpeditionDataManager extends SimplePreparableReloadListener<
 			frost = parseFrostConfig(frostObj, frost);
 		}
 
+		Map<String, FoodEffect> foodExact = new LinkedHashMap<>();
+		Map<String, FoodOverrideRule> foodTagsById = new LinkedHashMap<>();
+		JsonObject defaultTagsObj = readClasspathJson("/data/laowu/" + BASE_FOLDER + "/food_bonuses/default_tags.json");
+		if (defaultTagsObj != null) {
+			parseFoodBonusesFile(defaultTagsObj, foodExact, foodTagsById);
+		}
+
 		return new DataSnapshot(
 			Collections.unmodifiableMap(terrains),
 			List.copyOf(roadside),
-			frost
+			frost,
+			Collections.unmodifiableMap(foodExact),
+			List.copyOf(foodTagsById.values())
 		);
 	}
 
@@ -357,6 +381,78 @@ public final class ExpeditionDataManager extends SimplePreparableReloadListener<
 			Collections.unmodifiableSet(resonant),
 			Collections.unmodifiableMap(byTerrain)
 		);
+	}
+
+	private static void parseFoodBonusesFile(
+		JsonObject obj,
+		Map<String, FoodEffect> foodExact,
+		Map<String, FoodOverrideRule> foodTagsById
+	) {
+		if (!obj.has("entries") || !obj.get("entries").isJsonArray()) {
+			return;
+		}
+		for (JsonElement el : obj.getAsJsonArray("entries")) {
+			if (!el.isJsonObject()) continue;
+			try {
+				JsonObject o = el.getAsJsonObject();
+				String item = o.has("item") && o.get("item").isJsonPrimitive() ? o.get("item").getAsString().trim() : "";
+				String tag = o.has("tag") && o.get("tag").isJsonPrimitive() ? o.get("tag").getAsString().trim() : "";
+				if (item.isEmpty() && tag.isEmpty()) {
+					continue;
+				}
+				if (!item.isEmpty() && Identifier.tryParse(item) == null) {
+					LaowuMod.LOGGER.warn("Skipping invalid food_bonuses item id: {}", item);
+					continue;
+				}
+				if (!tag.isEmpty()) {
+					if (tag.startsWith("#")) tag = tag.substring(1);
+					if (Identifier.tryParse(tag) == null) {
+						LaowuMod.LOGGER.warn("Skipping invalid food_bonuses tag id: {}", tag);
+						continue;
+					}
+				}
+				float durMult = Math.max(0.35F, Math.min(2.5F, getFloat(o, "duration_multiplier", 0.88F)));
+				int bonusRolls = o.has("bonus_rolls") && o.get("bonus_rolls").isJsonPrimitive()
+					? Math.max(0, Math.min(5, o.get("bonus_rolls").getAsInt())) : 0;
+				float rareBonus = Math.max(0.0F, Math.min(0.65F, getFloat(o, "rare_chance_bonus", 0.10F)));
+				int laowuDelta = o.has("laowu_delta") && o.get("laowu_delta").isJsonPrimitive()
+					? Math.max(-40, Math.min(40, o.get("laowu_delta").getAsInt())) : 0;
+				String favKey = o.has("favored_terrain") && o.get("favored_terrain").isJsonPrimitive()
+					? o.get("favored_terrain").getAsString().trim() : "";
+				ExpeditionTerrain favored = null;
+				if (!favKey.isEmpty()) {
+					for (ExpeditionTerrain t : ExpeditionTerrain.values()) {
+						if (t.key().equals(favKey)) {
+							favored = t;
+							break;
+						}
+					}
+				}
+				float favExtra = Math.max(0.0F, Math.min(0.50F, getFloat(o, "favored_extra_rare_bonus", 0.0F)));
+				String flavor = o.has("flavor_key") && o.get("flavor_key").isJsonPrimitive()
+					? o.get("flavor_key").getAsString().trim() : "laowu.food.generic";
+				if (flavor.isEmpty()) flavor = "laowu.food.generic";
+				boolean fdSpec = o.has("farmers_delight_special") && o.get("farmers_delight_special").isJsonPrimitive()
+					&& o.get("farmers_delight_special").getAsBoolean();
+				boolean provoke = o.has("provoke_food") && o.get("provoke_food").isJsonPrimitive()
+					&& o.get("provoke_food").getAsBoolean();
+
+				if (!item.isEmpty()) {
+					foodExact.put(item, new FoodEffect(
+						item, durMult, bonusRolls, rareBonus, laowuDelta,
+						favored, favExtra, flavor, fdSpec, provoke
+					));
+				} else {
+					FoodEffect tagTemplate = new FoodEffect(
+						"#" + tag, durMult, bonusRolls, rareBonus, laowuDelta,
+						favored, favExtra, flavor, fdSpec, provoke
+					);
+					foodTagsById.put(tag, new FoodOverrideRule(tag, tagTemplate));
+				}
+			} catch (Exception e) {
+				LaowuMod.LOGGER.warn("Skipping malformed food_bonuses entry: {}", e.getMessage());
+			}
+		}
 	}
 
 	private static float getFloat(JsonObject obj, String key, float def) {

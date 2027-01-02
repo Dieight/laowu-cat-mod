@@ -2,13 +2,16 @@ package com.laowu;
 
 import com.laowu.cat.LaowuCatAccess;
 import com.laowu.cat.LaowuTemperament;
+import com.laowu.config.LaowuConfig;
 import com.laowu.nest.CatNestBlockEntity;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.IntegerArgument;
+import net.minecraft.commands.arguments.StringArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -133,8 +136,43 @@ public final class LaowuCommands {
 					ctx.getSource().sendFailure(Component.literal("附近 8 格内没有正在外出派遣的猫窝。"));
 					return 0;
 				}))
+				.then(Commands.literal("config")
+					.then(Commands.literal("get").executes(ctx -> {
+						ctx.getSource().sendSuccess(() -> Component.literal("Laowu Config: " + LaowuConfig.get().formatSummary()), false);
+						return 1;
+					}))
+					.then(Commands.literal("reload").executes(ctx -> {
+						LaowuConfig.Values reloaded = LaowuConfig.reload();
+						ctx.getSource().sendSuccess(() -> Component.literal("已重新加载 config/laowu.json: " + reloaded.formatSummary()), true);
+						return 1;
+					}))
+					.then(Commands.literal("reset").executes(ctx -> {
+						LaowuConfig.Values reset = LaowuConfig.resetToDefaults();
+						ctx.getSource().sendSuccess(() -> Component.literal("已重置 config/laowu.json 为默认值: " + reset.formatSummary()), true);
+						return 1;
+					}))
+					.then(buildConfigSetNode()))
 			);
 		});
+	}
+
+	private static com.mojang.brigadier.builder.LiteralArgumentBuilder<net.minecraft.commands.CommandSourceStack> buildConfigSetNode() {
+		var setNode = Commands.literal("set");
+		for (String key : LaowuConfig.ALL_KEYS) {
+			setNode.then(Commands.literal(key)
+				.then(Commands.argument("value", StringArgument.word())
+					.executes(ctx -> {
+						String val = StringArgument.getString(ctx, "value");
+						Optional<String> err = LaowuConfig.setOption(key, val);
+						if (err.isPresent()) {
+							ctx.getSource().sendFailure(Component.literal(err.get()));
+							return 0;
+						}
+						ctx.getSource().sendSuccess(() -> Component.literal("已更新 " + key + " -> " + LaowuConfig.get().formatSummary()), true);
+						return 1;
+					})));
+		}
+		return setNode;
 	}
 
 	private static Cat findNearestCat(ServerPlayer player, double radius) {

@@ -4,6 +4,8 @@ import com.laowu.board.DispatchBoardBlock;
 import com.laowu.board.DispatchBoardBlockEntity;
 import com.laowu.board.DispatchBoardMenu;
 import com.laowu.board.DispatchBoardSyncData;
+import com.laowu.item.CatTeaserItem;
+import com.laowu.item.CatnipTreatItem;
 import com.laowu.item.ElderWhisperItem;
 import com.laowu.nest.CatNestBlock;
 import com.laowu.nest.CatNestBlockEntity;
@@ -37,6 +39,8 @@ public final class LaowuBlocksAndItems {
 	public static final Identifier DIARY_ID = Identifier.fromNamespaceAndPath(LaowuMod.MOD_ID, "expedition_diary");
 	public static final Identifier ELDER_WHISPER_ID = Identifier.fromNamespaceAndPath(LaowuMod.MOD_ID, "elder_whisper");
 	public static final Identifier DISPATCH_BOARD_ID = Identifier.fromNamespaceAndPath(LaowuMod.MOD_ID, "dispatch_board");
+	public static final Identifier CAT_TEASER_ID = Identifier.fromNamespaceAndPath(LaowuMod.MOD_ID, "cat_teaser");
+	public static final Identifier CATNIP_TREAT_ID = Identifier.fromNamespaceAndPath(LaowuMod.MOD_ID, "catnip_treat");
 
 	public static final ResourceKey<Block> CAT_NEST_BLOCK_KEY = ResourceKey.create(Registries.BLOCK, CAT_NEST_ID);
 	public static final ResourceKey<Item> CAT_NEST_ITEM_KEY = ResourceKey.create(Registries.ITEM, CAT_NEST_ID);
@@ -44,6 +48,8 @@ public final class LaowuBlocksAndItems {
 	public static final ResourceKey<Item> ELDER_WHISPER_ITEM_KEY = ResourceKey.create(Registries.ITEM, ELDER_WHISPER_ID);
 	public static final ResourceKey<Block> DISPATCH_BOARD_BLOCK_KEY = ResourceKey.create(Registries.BLOCK, DISPATCH_BOARD_ID);
 	public static final ResourceKey<Item> DISPATCH_BOARD_ITEM_KEY = ResourceKey.create(Registries.ITEM, DISPATCH_BOARD_ID);
+	public static final ResourceKey<Item> CAT_TEASER_ITEM_KEY = ResourceKey.create(Registries.ITEM, CAT_TEASER_ID);
+	public static final ResourceKey<Item> CATNIP_TREAT_ITEM_KEY = ResourceKey.create(Registries.ITEM, CATNIP_TREAT_ID);
 
 	public static final CatNestBlock CAT_NEST = Registry.register(
 		BuiltInRegistries.BLOCK,
@@ -108,6 +114,18 @@ public final class LaowuBlocksAndItems {
 		new ElderWhisperItem(new Item.Properties().setId(ELDER_WHISPER_ITEM_KEY).stacksTo(1))
 	);
 
+	public static final Item CAT_TEASER = Registry.register(
+		BuiltInRegistries.ITEM,
+		CAT_TEASER_ITEM_KEY,
+		new CatTeaserItem(new Item.Properties().setId(CAT_TEASER_ITEM_KEY).stacksTo(1))
+	);
+
+	public static final Item CATNIP_TREAT = Registry.register(
+		BuiltInRegistries.ITEM,
+		CATNIP_TREAT_ITEM_KEY,
+		new CatnipTreatItem(new Item.Properties().setId(CATNIP_TREAT_ITEM_KEY).stacksTo(64))
+	);
+
 	public static final BlockEntityType<CatNestBlockEntity> CAT_NEST_BE = Registry.register(
 		BuiltInRegistries.BLOCK_ENTITY_TYPE,
 		CAT_NEST_ID,
@@ -143,6 +161,10 @@ public final class LaowuBlocksAndItems {
 		CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.TOOLS_AND_UTILITIES).register(output -> {
 			output.accept(EXPEDITION_DIARY);
 			output.accept(ELDER_WHISPER);
+			output.accept(CAT_TEASER);
+		});
+		CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.FOOD_AND_DRINKS).register(output -> {
+			output.accept(CATNIP_TREAT);
 		});
 	}
 }

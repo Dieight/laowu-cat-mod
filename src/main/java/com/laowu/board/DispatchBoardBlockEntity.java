@@ -3,6 +3,7 @@ package com.laowu.board;
 import com.laowu.LaowuBlocksAndItems;
 import com.laowu.expedition.ExpeditionTerrain;
 import com.laowu.nest.CatNestBlockEntity;
+import com.laowu.network.LaowuNetworking;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -108,6 +109,13 @@ public final class DispatchBoardBlockEntity extends BlockEntity implements Exten
 			setChanged();
 			BlockState state = this.getBlockState();
 			serverLevel.sendBlockUpdated(this.worldPosition, state, state, 3);
+			// Push live updates to any players currently viewing this Dispatch Board GUI
+			for (ServerPlayer viewer : serverLevel.players()) {
+				if (viewer.containerMenu instanceof DispatchBoardMenu menu
+					&& this.worldPosition.equals(menu.syncData().boardPos())) {
+					LaowuNetworking.syncBoardToPlayer(viewer, createSyncDataForPlayer(serverLevel, viewer));
+				}
+			}
 		}
 	}
 
@@ -148,6 +156,9 @@ public final class DispatchBoardBlockEntity extends BlockEntity implements Exten
 			return false;
 		}
 		if (serverLevel.isLoaded(nestPos) && serverLevel.getBlockEntity(nestPos) instanceof CatNestBlockEntity nest) {
+			if (nest.isOwnedByOtherPlayer(serverLevel, player.getUUID())) {
+				return false;
+			}
 			nest.selectTerrain(terrainId);
 			refreshAndSync(serverLevel);
 			return true;
@@ -181,6 +192,74 @@ public final class DispatchBoardBlockEntity extends BlockEntity implements Exten
 			return ok;
 		}
 		return false;
+	}
+
+	/**
+	 * Batch-dispatches ALL currently dispatchable nests belonging to {@code player} using their saved terrain
+	 * and exact matched targetCatUuid (never dispatches other players' cats, kitten nurseries, or duplicate cats!).
+	 */
+	public int batchDispatch(ServerPlayer player) {
+		if (!(this.level instanceof ServerLevel serverLevel)) {
+			return 0;
+		}
+		List<BoardNestEntry> entries = buildEntries(serverLevel, player.getUUID());
+		int launched = 0;
+		for (BoardNestEntry e : entries) {
+			if (e.isExpeditionBusy() || !e.dispatchable() || !e.foodValid() || e.ownedByOtherPlayer()
+				|| e.targetCatUuid() == null || e.targetCatUuid().isEmpty()) {
+				continue;
+			}
+			if (!serverLevel.isLoaded(e.nestPos())
+				|| !(serverLevel.getBlockEntity(e.nestPos()) instanceof CatNestBlockEntity nest)) {
+				continue;
+			}
+			try {
+				UUID expected = UUID.fromString(e.targetCatUuid());
+				if (nest.tryStartExpedition(player, ExpeditionTerrain.byId(e.terrainId()), expected)) {
+					launched++;
+				}
+			} catch (IllegalArgumentException ignored) {
+			}
+		}
+		refreshAndSync(serverLevel);
+		if (launched > 0) {
+			player.sendOverlayMessage(Component.translatable("laowu.board.msg.batch_dispatched", launched)
+				.withStyle(net.minecraft.ChatFormatting.GREEN));
+		} else {
+			player.sendOverlayMessage(Component.translatable("laowu.board.msg.batch_none_ready")
+				.withStyle(net.minecraft.ChatFormatting.YELLOW));
+		}
+		return launched;
+	}
+
+	/**
+	 * Batch-recalls ALL active/departing expeditions owned by {@code player} (never interferes with other players!).
+	 */
+	public int batchRecall(ServerPlayer player) {
+		if (!(this.level instanceof ServerLevel serverLevel)) {
+			return 0;
+		}
+		List<BoardNestEntry> entries = buildEntries(serverLevel, player.getUUID());
+		int recalled = 0;
+		for (BoardNestEntry e : entries) {
+			if (!e.isExpeditionBusy() || e.ownedByOtherPlayer()) {
+				continue;
+			}
+			if (serverLevel.isLoaded(e.nestPos())
+				&& serverLevel.getBlockEntity(e.nestPos()) instanceof CatNestBlockEntity nest
+				&& nest.recallEarly(player)) {
+				recalled++;
+			}
+		}
+		refreshAndSync(serverLevel);
+		if (recalled > 0) {
+			player.sendOverlayMessage(Component.translatable("laowu.board.msg.batch_recalled", recalled)
+				.withStyle(net.minecraft.ChatFormatting.YELLOW));
+		} else {
+			player.sendOverlayMessage(Component.translatable("laowu.board.msg.batch_none_away")
+				.withStyle(net.minecraft.ChatFormatting.GRAY));
+		}
+		return recalled;
 	}
 
 	public List<BlockPos> getBoundNests() {

@@ -34,6 +34,18 @@ public abstract class HumanoidModelMixin {
 	private void laowu$poseArmsForCatCarry(HumanoidRenderState state, CallbackInfo ci) {
 		PlayerCarryRenderData carry = state.getDataOrDefault(PlayerCarryRenderData.KEY, PlayerCarryRenderData.NONE);
 		if (!carry.carryingCat()) {
+			float tp = carry.throwSwingProgress();
+			if (tp > 0.0F) {
+				// Crisp two-handed forward cat-toss push: thrusts forward then smoothly relaxes back to neutral!
+				float push = tp < 0.35F ? (tp / 0.35F) : Math.max(0.0F, 1.0F - (tp - 0.35F) / 0.65F);
+				float arc = Mth.sin(push * Mth.HALF_PI);
+				this.rightArm.xRot = Mth.lerp(arc, this.rightArm.xRot, -1.62F);
+				this.leftArm.xRot = Mth.lerp(arc, this.leftArm.xRot, -1.62F);
+				this.rightArm.yRot = -0.14F * arc;
+				this.leftArm.yRot = 0.14F * arc;
+				this.rightArm.zRot = 0.22F * arc;
+				this.leftArm.zRot = -0.22F * arc;
+			}
 			return;
 		}
 		// Subtle living breathing / cat-wriggle counter-sway

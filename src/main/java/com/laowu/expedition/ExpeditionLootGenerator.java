@@ -2,6 +2,7 @@ package com.laowu.expedition;
 
 import com.laowu.LaowuMod;
 import com.laowu.cat.LaowuTemperament;
+import com.laowu.config.LaowuConfig;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -41,21 +42,24 @@ public final class ExpeditionLootGenerator {
 		List<ItemStack> rawDrops = new ArrayList<>();
 		List<String> events = new ArrayList<>();
 
-		// 1) Core terrain rolls (balanced base 1..2 + food bonusRolls + favored terrain bonus)
-		int baseRolls = 1 + random.nextInt(2) + food.effectiveBonusRolls(terrain);
+		// 1) Core terrain rolls (balanced base 1..2 + food bonusRolls + favored terrain bonus, scaled by config)
+		float lootMult = LaowuConfig.get().expeditionLootMultiplier();
+		int rawBaseRolls = 1 + random.nextInt(2) + food.effectiveBonusRolls(terrain);
+		int baseRolls = Math.max(1, Math.round(rawBaseRolls * lootMult));
 		for (int i = 0; i < baseRolls; i++) {
 			pickWeighted(terrainCfg.common(), random).ifPresent(rawDrops::add);
 		}
 
-		// 2) Roadside curiosity roll (balanced single chance scaled gently by food rare bonus)
-		if (random.nextFloat() < Math.min(0.90F, 0.65F + food.effectiveRareBonus(terrain) * 0.40F)) {
+		// 2) Roadside curiosity roll (balanced single chance scaled gently by food rare bonus & config)
+		if (random.nextFloat() < Math.min(0.95F, (0.65F + food.effectiveRareBonus(terrain) * 0.40F) * Math.min(1.5F, lootMult))) {
 			pickWeighted(data.roadsideCurios(), random).ifPresent(rawDrops::add);
 		}
 
 		// 3) Rare terrain find roll (toned down for healthy survival progression)
-		float rareChance = 0.10F + food.effectiveRareBonus(terrain) * 0.75F + LaowuTemperament.expeditionRareBonus(laowuValue);
+		float rareChance = (0.10F + food.effectiveRareBonus(terrain) * 0.75F + LaowuTemperament.expeditionRareBonus(laowuValue))
+			* Math.min(1.6F, lootMult);
 		boolean gotRare = false;
-		if (random.nextFloat() < Math.min(0.55F, rareChance)) {
+		if (random.nextFloat() < Math.min(0.65F, rareChance)) {
 			Optional<ItemStack> rare = pickWeighted(terrainCfg.rare(), random);
 			if (rare.isPresent()) {
 				rawDrops.add(rare.get());
@@ -86,48 +90,39 @@ public final class ExpeditionLootGenerator {
 			foundConvertCurio = true;
 		}
 
-		// 6) Build vivid feline roadside diary events
+		// 6) Build fully localizable feline roadside diary event keys (rendered per-client language!)
 		if (food.provokeFood()) {
-			events.add("出发前被塞了奇怪的干粮，气得一路炸毛飞机耳狂奔，连路过的怪物都绕道走喵！");
+			events.add("laowu.diary.event.food_provoke");
 		} else if (food.farmersDelightSpecial()) {
-			events.add("吃饱了香喷喷的农夫乐事大餐，毛发光亮、干劲十足，一路哼着呼噜小调踏上旅程。");
+			events.add("laowu.diary.event.food_delight");
+		} else if ("laowu:catnip_treat".equals(food.foodId())) {
+			events.add("laowu.diary.event.food_catnip");
 		} else {
-			events.add("舔干净嘴边的干粮渣，甩甩尾巴背起蓝白小包袱溜出了门。");
+			events.add("laowu.diary.event.food_normal");
 		}
 
 		if (laowuValue >= 75) {
 			events.add(switch (terrain) {
-				case NETHER -> "在岩浆湖边跟一只猪灵对视三秒，抢先大声哈气把对方震退，顺爪捞走一把闪亮战利品！";
-				case THE_END -> "对着末影人狂扇三记猫猫连拍，趁它瞬移逃跑时把地上的紫颂果塞满包袱。";
-				case CAVERN -> "幽暗洞穴里听见僵尸脚步声，弓背炸毛一通输出，顺便刨出好几块亮晶晶的矿石。";
-				default -> "半路撞见鬼鬼祟祟的苦力怕，当场飞机耳超凶哈气，把它吓得一溜烟躲进草丛喵！";
+				case NETHER -> "laowu.diary.event.high_xm_nether";
+				case THE_END -> "laowu.diary.event.high_xm_end";
+				case CAVERN -> "laowu.diary.event.high_xm_cavern";
+				default -> "laowu.diary.event.high_xm_overworld";
 			});
 		} else if (laowuValue >= 40) {
-			events.add("在" + terrainShortName(terrain) + "巡逻了一圈，对可疑的动静低吼示警，顺手扒拉了不少特产材料。");
+			events.add("laowu.diary.event.mid_xm|" + terrain.titleTranslationKey());
 		} else {
-			events.add("在" + terrainShortName(terrain) + "晒了会儿太阳，软乎乎蹭了蹭路过的生物，竟然讨到了意外小礼物喵~");
+			events.add("laowu.diary.event.gentle_xm|" + terrain.titleTranslationKey());
 		}
 
 		if (foundConvertCurio) {
-			events.add("循着雪线微弱的灵息指引，在石缝中刨出了一件与转换台生态共鸣的珍稀石板/凝晶！");
+			events.add("laowu.diary.event.ct_curio");
 		} else if (gotRare) {
-			events.add("钻进一处隐蔽角落刨土，尾巴尖扫到了罕见宝物，得意地昂着头全塞进了小包袱！");
+			events.add("laowu.diary.event.rare_find");
 		}
 
 		List<ItemStack> merged = mergeStacks(rawDrops);
 		int laowuDelta = food.laowuDelta() + (terrain == ExpeditionTerrain.NETHER || terrain == ExpeditionTerrain.THE_END ? 3 : 1);
 		return new ExpeditionOutcome(merged, events, foundConvertCurio, laowuDelta);
-	}
-
-	private static String terrainShortName(ExpeditionTerrain terrain) {
-		return switch (terrain) {
-			case LOWLAND -> "沃野林径";
-			case HIGHLAND -> "雪巅霜岭";
-			case WATERSIDE -> "潮汐水岸";
-			case CAVERN -> "幽渊矿窟";
-			case NETHER -> "炽焰下界";
-			case THE_END -> "虚空末地";
-		};
 	}
 
 	private static Optional<ItemStack> pickWeighted(List<ExpeditionDataManager.LootEntry> entries, RandomSource random) {

@@ -3,8 +3,10 @@ package com.laowu.cat.ai;
 import com.laowu.LaowuSounds;
 import com.laowu.cat.LaowuActionState;
 import com.laowu.cat.LaowuCatAccess;
+import com.laowu.cat.LaowuCatNames;
 import com.laowu.cat.LaowuCombatEvaluator;
 import com.laowu.cat.LaowuTemperament;
+import com.laowu.config.LaowuConfig;
 import com.laowu.nest.CatNestBlockEntity;
 import java.util.EnumSet;
 import java.util.List;
@@ -391,6 +393,15 @@ public final class LaowuDuelGoal extends Goal {
 		// Owner-aware spontaneous duel probability: same-owner cats rarely brawl; different-owner & wild strays brawl readily!
 		int oppLaowu = ((LaowuCatAccess) rival).laowu$getLaowuValue();
 		float chance = LaowuCombatEvaluator.spontaneousDuelChance(cat.isTame(), rival.isTame(), sameOwner, selfLaowu, oppLaowu);
+		chance *= LaowuConfig.get().spontaneousDuelChanceMultiplier();
+		if (LaowuConfig.get().enableBigNestBonuses()
+			&& CatNestBlockEntity.isNearConnectedBigNest(cat.level(), cat.blockPosition(), 6)) {
+			// Connected Large Cat Nest cozy calm aura significantly reduces spontaneous friction!
+			chance *= 0.40F;
+		}
+		if (chance <= 0.0F) {
+			return false;
+		}
 
 		if (!sameOwner && selfLaowu < 42 && eval.heightFactor() < 0.14F) {
 			return false;
@@ -405,7 +416,8 @@ public final class LaowuDuelGoal extends Goal {
 			return false;
 		}
 
-		int standoff = 140 + cat.getRandom().nextInt(45); // 7.0s - 9.25s iconic extended standoff!
+		int rawStandoff = 140 + cat.getRandom().nextInt(45); // 7.0s - 9.25s iconic extended standoff!
+		int standoff = Math.max(40, Math.round(rawStandoff * LaowuConfig.get().duelStandoffMultiplier()));
 		access.laowu$startCatDuel(rival, false, standoff);
 		((LaowuCatAccess) rival).laowu$startCatDuel(cat, false, standoff);
 		return true;
@@ -440,8 +452,8 @@ public final class LaowuDuelGoal extends Goal {
 		if (!(cat.level() instanceof ServerLevel serverLevel) || !access.laowu$isInDuel()) {
 			return;
 		}
-		// Tuned multi-round duel slap damage (0.85..1.85) so duels play out over 4-7 lively exchanges!
-		float raw = 0.85F + (laowu / 100.0F) * 1.00F;
+		// Tuned multi-round duel slap damage (0.85..1.85, config-scaled) so duels play out over 4-7 lively exchanges!
+		float raw = LaowuTemperament.scaleCombatDamage(0.85F + (laowu / 100.0F) * 1.00F);
 		float safeDamage = LaowuCombatEvaluator.clampNonLethalDuelDamage(
 			opponent.getHealth(), opponent.getMaxHealth(), opponent.isTame(), raw);
 		if (safeDamage > 0.05F) {
@@ -480,6 +492,9 @@ public final class LaowuDuelGoal extends Goal {
 		boolean wasForced = loserAcc.laowu$isSingleThreadLocked() || winnerAcc.laowu$isSingleThreadLocked();
 		int retreatTicks = wasForced ? 85 : 70;
 		int chaseTicks = wasForced ? 85 : 55;
+
+		loserAcc.laowu$recordDuelResult(false, LaowuCatNames.storedName(winner));
+		winnerAcc.laowu$recordDuelResult(true, LaowuCatNames.storedName(loser));
 
 		loserAcc.laowu$endCatDuel(false);
 		loserAcc.laowu$triggerRetreat(winner, retreatTicks);

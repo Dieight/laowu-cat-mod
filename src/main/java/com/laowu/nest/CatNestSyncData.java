@@ -26,7 +26,10 @@ public record CatNestSyncData(
 	boolean hasBoundAdult,
 	int boundKittenCount,
 	String targetCatUuid,
-	boolean ownedByOtherPlayer
+	boolean ownedByOtherPlayer,
+	int duelWins,
+	int duelLosses,
+	int clusterSize
 ) {
 	public static final StreamCodec<RegistryFriendlyByteBuf, CatNestSyncData> STREAM_CODEC = new StreamCodec<>() {
 		@Override
@@ -48,7 +51,10 @@ public record CatNestSyncData(
 				buf.readBoolean(),
 				buf.readVarInt(),
 				buf.readUtf(40),
-				buf.readBoolean()
+				buf.readBoolean(),
+				buf.readVarInt(),
+				buf.readVarInt(),
+				buf.readVarInt()
 			);
 		}
 
@@ -71,6 +77,9 @@ public record CatNestSyncData(
 			buf.writeVarInt(data.boundKittenCount);
 			buf.writeUtf(data.targetCatUuid, 40);
 			buf.writeBoolean(data.ownedByOtherPlayer);
+			buf.writeVarInt(data.duelWins);
+			buf.writeVarInt(data.duelLosses);
+			buf.writeVarInt(data.clusterSize);
 		}
 	};
 

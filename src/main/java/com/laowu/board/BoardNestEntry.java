@@ -30,7 +30,11 @@ public record BoardNestEntry(
 	boolean dispatchable,
 	int boundKittenCount,
 	String targetCatUuid,
-	boolean ownedByOtherPlayer
+	boolean ownedByOtherPlayer,
+	String ownerName,
+	int duelWins,
+	int duelLosses,
+	int clusterSize
 ) {
 	public static final int STATUS_IDLE = 0;
 	public static final int STATUS_DEPARTING = 1;
@@ -65,7 +69,11 @@ public record BoardNestEntry(
 				buf.readBoolean(),
 				buf.readVarInt(),
 				buf.readUtf(40),
-				buf.readBoolean()
+				buf.readBoolean(),
+				buf.readUtf(32),
+				buf.readVarInt(),
+				buf.readVarInt(),
+				buf.readVarInt()
 			);
 		}
 
@@ -90,6 +98,10 @@ public record BoardNestEntry(
 			buf.writeVarInt(e.boundKittenCount);
 			buf.writeUtf(e.targetCatUuid, 40);
 			buf.writeBoolean(e.ownedByOtherPlayer);
+			buf.writeUtf(e.ownerName == null ? "" : e.ownerName, 32);
+			buf.writeVarInt(e.duelWins);
+			buf.writeVarInt(e.duelLosses);
+			buf.writeVarInt(e.clusterSize);
 		}
 	};
 
@@ -139,6 +151,10 @@ public record BoardNestEntry(
 		out.putInt("Kits", boundKittenCount);
 		out.putString("CatId", targetCatUuid);
 		out.putBoolean("OtherOwn", ownedByOtherPlayer);
+		out.putString("OwnerName", ownerName == null ? "" : ownerName);
+		out.putInt("Wins", duelWins);
+		out.putInt("Losses", duelLosses);
+		out.putInt("Cluster", clusterSize);
 	}
 
 	public static BoardNestEntry load(ValueInput in) {
@@ -161,14 +177,18 @@ public record BoardNestEntry(
 			in.getBooleanOr("Disp", false),
 			in.getIntOr("Kits", 0),
 			in.getStringOr("CatId", ""),
-			in.getBooleanOr("OtherOwn", false)
+			in.getBooleanOr("OtherOwn", false),
+			in.getStringOr("OwnerName", ""),
+			in.getIntOr("Wins", 0),
+			in.getIntOr("Losses", 0),
+			in.getIntOr("Cluster", 1)
 		);
 	}
 
 	public static BoardNestEntry unloaded(BlockPos pos, boolean missing) {
 		return new BoardNestEntry(
 			pos, "", "", missing ? STATUS_MISSING : STATUS_UNLOADED,
-			0, 0, 0, 0, 0, 0, false, 0.0F, 0.0F, false, "", false, 0, "", false
+			0, 0, 0, 0, 0, 0, false, 0.0F, 0.0F, false, "", false, 0, "", false, "", 0, 0, 1
 		);
 	}
 }

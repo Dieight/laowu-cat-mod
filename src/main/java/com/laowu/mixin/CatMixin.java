@@ -1,6 +1,7 @@
 package com.laowu.mixin;
 
 import com.laowu.LaowuAdvancements;
+import com.laowu.LaowuBlocksAndItems;
 import com.laowu.LaowuSounds;
 import com.laowu.cat.LaowuActionState;
 import com.laowu.cat.LaowuCarryHandler;
@@ -8,6 +9,7 @@ import com.laowu.cat.LaowuCatAccess;
 import com.laowu.cat.LaowuCatNames;
 import com.laowu.cat.LaowuCombatEvaluator;
 import com.laowu.cat.LaowuTemperament;
+import com.laowu.cat.ai.LaowuBystanderGoal;
 import com.laowu.cat.ai.LaowuChaseGoal;
 import com.laowu.cat.ai.LaowuCombatGoal;
 import com.laowu.cat.ai.LaowuConfusedGoal;
@@ -18,6 +20,8 @@ import com.laowu.cat.ai.LaowuRestInNestGoal;
 import com.laowu.cat.ai.LaowuRetreatGoal;
 import com.laowu.cat.ai.LaowuTerritorialTargetGoal;
 import com.laowu.expedition.FoodBonusRegistry;
+import com.laowu.item.CatTeaserItem;
+import com.laowu.item.CatnipTreatItem;
 import com.laowu.nest.CatNestBlockEntity;
 import java.util.Comparator;
 import java.util.List;
@@ -166,6 +170,16 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	@Nullable
 	private UUID laowu$earthSlamTargetUuid;
 
+	// v1.3.0 persistent duel records & petting soothe cooldown
+	@Unique
+	private int laowu$duelWins;
+	@Unique
+	private int laowu$duelLosses;
+	@Unique
+	private String laowu$lastDuelRivalName = "";
+	@Unique
+	private int laowu$sootheCooldown;
+
 	protected CatMixin(EntityType<? extends TamableAnimal> entityType, Level level) {
 		super(entityType, level);
 	}
@@ -197,6 +211,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		// Fish tempting still calls cats out, while nighttime bound-nest resting won't tug-of-war with bed/follow AI!
 		this.goalSelector.addGoal(4, new LaowuRestInNestGoal(self));
 		this.goalSelector.addGoal(6, new LaowuHissGoal(self));
+		this.goalSelector.addGoal(6, new LaowuBystanderGoal(self));
 
 		this.targetSelector.addGoal(1, new OwnerHurtByTargetGoal(self) {
 			@Override
@@ -270,6 +285,9 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		output.putInt("LaowuDepartTicks", departing ? this.laowu$getActionTicks() : 0);
 		output.putInt("LaowuRestDesire", this.laowu$restDesireTicks);
 		output.putBoolean("LaowuGravityByCarry", this.laowu$gravityDisabledByCarry);
+		output.putInt("LaowuDuelWins", this.laowu$duelWins);
+		output.putInt("LaowuDuelLosses", this.laowu$duelLosses);
+		output.putString("LaowuLastRival", this.laowu$lastDuelRivalName == null ? "" : this.laowu$lastDuelRivalName);
 		if (this.laowu$boundNestPos != null) {
 			output.putBoolean("LaowuHasNest", true);
 			output.putInt("LaowuNestX", this.laowu$boundNestPos.getX());
@@ -293,6 +311,9 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		int departTicks = input.getIntOr("LaowuDepartTicks", 0);
 		this.laowu$restDesireTicks = Math.max(0, input.getIntOr("LaowuRestDesire", 0));
 		this.laowu$gravityDisabledByCarry = input.getBooleanOr("LaowuGravityByCarry", false);
+		this.laowu$duelWins = Math.max(0, input.getIntOr("LaowuDuelWins", 0));
+		this.laowu$duelLosses = Math.max(0, input.getIntOr("LaowuDuelLosses", 0));
+		this.laowu$lastDuelRivalName = input.getStringOr("LaowuLastRival", "");
 		// Transient carry never persists across save/reload/chunk-unload: restore gravity ONLY if this mod disabled it!
 		if (this.laowu$gravityDisabledByCarry) {
 			this.setNoGravity(false);
@@ -379,6 +400,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 			if (this.laowu$hissCooldown > 0) this.laowu$hissCooldown--;
 			if (this.laowu$duelCooldown > 0) this.laowu$duelCooldown--;
+			if (this.laowu$sootheCooldown > 0) this.laowu$sootheCooldown--;
 			if (this.laowu$restDesireTicks > 0) this.laowu$restDesireTicks--;
 			if (this.laowu$grudgeTicks > 0) {
 				this.laowu$grudgeTicks--;
@@ -747,7 +769,8 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 		this.laowu$grudgeTicks = 0;
 		this.setTarget(null);
 		this.setLastHurtByMob(null);
-		int thrownStandoff = 135 + this.getRandom().nextInt(35); // 6.75s - 8.5s iconic standoff before leaping in!
+		int rawThrownStandoff = 135 + this.getRandom().nextInt(35); // 6.75s - 8.5s iconic standoff before leaping in!
+		int thrownStandoff = Math.max(40, Math.round(rawThrownStandoff * com.laowu.config.LaowuConfig.get().duelStandoffMultiplier()));
 		this.laowu$startCatDuel(rival, true, thrownStandoff);
 		((LaowuCatAccess) rival).laowu$startCatDuel(self, true, thrownStandoff);
 		((LaowuCatAccess) rival).laowu$setSingleThreadLocked(true);
@@ -794,6 +817,16 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 
 		if (this.laowu$isDeparting()) {
 			cir.setReturnValue(InteractionResult.PASS);
+			return;
+		}
+
+		// v1.3.0: Cat Teaser Wand & Catnip Treat gentle petting / soothing (works on tame & feral cats!)
+		if (held.is(LaowuBlocksAndItems.CAT_TEASER)) {
+			cir.setReturnValue(CatTeaserItem.handlePetCat(player, self));
+			return;
+		}
+		if (held.is(LaowuBlocksAndItems.CATNIP_TREAT)) {
+			cir.setReturnValue(CatnipTreatItem.handleFeedCat(player, held, self));
 			return;
 		}
 
@@ -1138,7 +1171,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 				&& ((LaowuCatAccess) opponent).laowu$isInDuel()
 				&& self.getUUID().equals(((LaowuCatAccess) opponent).laowu$getDuelOpponentUuid())
 				&& opponent.distanceToSqr(impactX, impactY, impactZ) <= 12.25) {
-				float raw = 1.25F + (laowu / 100.0F) * 1.00F; // balanced heavy duel shockwave (1.25..2.25)
+				float raw = LaowuTemperament.scaleCombatDamage(1.25F + (laowu / 100.0F) * 1.00F); // balanced heavy duel shockwave (1.25..2.25)
 				float safeDmg = LaowuCombatEvaluator.clampNonLethalDuelDamage(
 					opponent.getHealth(), opponent.getMaxHealth(), opponent.isTame(), raw);
 				if (safeDmg > 0.05F) {
@@ -1173,7 +1206,7 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 						|| e == this.getTarget()
 						|| (e == explicitTarget && (this.getTarget() == null || this.getTarget() == explicitTarget)))
 			);
-			float slamDmg = (1.5F + LaowuTemperament.meleeDamageBonus(laowu)) * 1.25F;
+			float slamDmg = LaowuTemperament.scaleCombatDamage(1.5F) * 1.25F + LaowuTemperament.meleeDamageBonus(laowu) * 1.25F;
 			for (LivingEntity victim : victims) {
 				boolean hurt = victim.hurtServer(serverLevel, this.damageSources().mobAttack(self), slamDmg);
 				Vec3 push = victim.position().subtract(self.position());
@@ -1520,5 +1553,53 @@ public abstract class CatMixin extends TamableAnimal implements LaowuCatAccess {
 	@Override
 	public boolean laowu$isCarried() {
 		return this.entityData.get(LAOWU_CARRIER_ID) >= 0;
+	}
+
+	@Override
+	public int laowu$getDuelWins() {
+		return this.laowu$duelWins;
+	}
+
+	@Override
+	public int laowu$getDuelLosses() {
+		return this.laowu$duelLosses;
+	}
+
+	@Override
+	public String laowu$getLastDuelRivalName() {
+		return this.laowu$lastDuelRivalName == null ? "" : this.laowu$lastDuelRivalName;
+	}
+
+	@Override
+	public void laowu$recordDuelResult(boolean won, String rivalName) {
+		if (won) {
+			this.laowu$duelWins++;
+		} else {
+			this.laowu$duelLosses++;
+		}
+		if (rivalName != null && !rivalName.isBlank()) {
+			this.laowu$lastDuelRivalName = rivalName;
+		}
+	}
+
+	@Override
+	public void laowu$triggerVictoryFlourish() {
+		this.laowu$startAction(LaowuActionState.VICTORY_GROOM, LaowuActionState.VICTORY_GROOM.defaultDurationTicks());
+		if (this.level() instanceof ServerLevel serverLevel) {
+			float pitch = (this.isBaby() ? 1.26F : 0.98F) + this.getRandom().nextFloat() * 0.12F;
+			serverLevel.playSound(null, this.blockPosition(), LaowuSounds.CAT_CUTE, SoundSource.NEUTRAL, 0.72F, pitch);
+			serverLevel.sendParticles(ParticleTypes.NOTE,
+				this.getX(), this.getEyeY() + 0.25, this.getZ(), 2, 0.18, 0.10, 0.18, 0.02);
+		}
+	}
+
+	@Override
+	public int laowu$getSootheCooldown() {
+		return this.laowu$sootheCooldown;
+	}
+
+	@Override
+	public void laowu$setSootheCooldown(int ticks) {
+		this.laowu$sootheCooldown = Math.max(0, ticks);
 	}
 }

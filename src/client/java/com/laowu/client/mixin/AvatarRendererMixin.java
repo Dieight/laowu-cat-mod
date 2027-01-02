@@ -25,10 +25,15 @@ public abstract class AvatarRendererMixin {
 	)
 	private void laowu$extractCarryState(Avatar entity, AvatarRenderState state, float partialTick, CallbackInfo ci) {
 		if (entity instanceof Player player) {
+			float throwProgress = PlayerCarryRenderData.throwSwingProgressFor(player.getId(), partialTick);
 			Cat carried = LaowuCarryHandler.getCarriedCat(player);
 			if (carried != null) {
 				boolean wildStruggle = !carried.isTame() || ((LaowuCatAccess) carried).laowu$getLaowuValue() >= 55;
-				state.setData(PlayerCarryRenderData.KEY, new PlayerCarryRenderData(true, carried.isBaby(), wildStruggle));
+				state.setData(PlayerCarryRenderData.KEY, new PlayerCarryRenderData(true, carried.isBaby(), wildStruggle, 0.0F));
+				return;
+			}
+			if (throwProgress > 0.0F) {
+				state.setData(PlayerCarryRenderData.KEY, new PlayerCarryRenderData(false, false, false, throwProgress));
 				return;
 			}
 		}

@@ -1,5 +1,6 @@
 package com.laowu.cat;
 
+import com.laowu.config.LaowuConfig;
 import java.util.UUID;
 
 /**
@@ -98,7 +99,8 @@ public final class LaowuTemperament {
 	public static int hissCooldownTicks(int laowuValue) {
 		int v = clamp(laowuValue);
 		// Calm, natural hiss rhythm: ~18s (360t) for gentle cats down to ~8s (160t) for extreme XM!
-		return Math.max(140, 360 - v * 2);
+		int base = Math.max(140, 360 - v * 2);
+		return Math.max(40, Math.round(base * LaowuConfig.get().hissCooldownMultiplier()));
 	}
 
 	/**
@@ -119,10 +121,15 @@ public final class LaowuTemperament {
 		return 0.35f + (v / 100.0f) * 0.55f; // 0.35 .. 0.90
 	}
 
-	/** Bonus melee damage added on top of cat's base 1.5 attack damage. */
+	/** Bonus melee damage added on top of cat's base 1.5 attack damage (scaled by config). */
 	public static float meleeDamageBonus(int laowuValue) {
 		int v = clamp(laowuValue);
-		return (v / 100.0f) * 2.0f; // +0.0 .. +2.0 -> total 1.5 .. 3.5
+		return (v / 100.0f) * 2.0f * LaowuConfig.get().meleeDamageMultiplier();
+	}
+
+	/** Scales total non-duel/duel strike damage cleanly with {@link LaowuConfig#meleeDamageMultiplier()}. */
+	public static float scaleCombatDamage(float rawDamage) {
+		return rawDamage * LaowuConfig.get().meleeDamageMultiplier();
 	}
 
 	/** Number of rapid paw swipes in a melee combo. */

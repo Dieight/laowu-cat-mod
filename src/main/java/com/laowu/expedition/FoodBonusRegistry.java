@@ -124,9 +124,10 @@ public final class FoodBonusRegistry {
 		reg("farmersdelight:honey_cookie", 0.78F, 0, 0.12F, -4, ExpeditionTerrain.LOWLAND, 0.10F, "laowu.food.swift_snack", true, false);
 		reg("farmersdelight:sweet_berry_cookie", 0.78F, 0, 0.12F, -3, ExpeditionTerrain.HIGHLAND, 0.10F, "laowu.food.swift_snack", true, false);
 
-		// Hilarious XM provoke foods!
+		// Hilarious XM provoke foods & Laowu signature soothing treat!
 		reg("farmersdelight:dog_food", 0.64F, 1, 0.18F, +18, null, 0.0F, "laowu.food.fd_dog_food", true, true);
 		reg("farmersdelight:rotten_tomato", 0.78F, 0, 0.05F, +12, null, 0.0F, "laowu.food.fd_rotten", true, true);
+		reg("laowu:catnip_treat", 0.80F, 1, 0.18F, -10, null, 0.0F, "laowu.food.catnip", false, false);
 	}
 
 	private FoodBonusRegistry() {
@@ -154,21 +155,28 @@ public final class FoodBonusRegistry {
 		return Collections.unmodifiableMap(EXACT_EFFECTS);
 	}
 
-	/** Pure ID lookup in the curated exact table (for unit tests). */
+	/** Pure ID lookup checking datapack exact overrides first, then curated built-in table. */
 	@Nullable
 	public static FoodEffect lookupById(String itemId) {
+		if (itemId == null || itemId.isEmpty()) {
+			return null;
+		}
+		FoodEffect override = ExpeditionDataManager.current().foodExactOverrides().get(itemId);
+		if (override != null) {
+			return override;
+		}
 		return EXACT_EFFECTS.get(itemId);
 	}
 
 	/**
-	 * Resolves a food effect by item ID including tag and {@link DataComponents#FOOD} fallbacks
+	 * Resolves a food effect by item ID including datapack overrides, tag rules, and {@link DataComponents#FOOD} fallbacks
 	 * (used for legacy save migration when an expedition predated explicit FoodEffect persistence).
 	 */
 	public static FoodEffect resolveById(String itemId) {
 		if (itemId == null || itemId.isEmpty()) {
 			return FoodEffect.NONE;
 		}
-		FoodEffect exact = EXACT_EFFECTS.get(itemId);
+		FoodEffect exact = lookupById(itemId);
 		if (exact != null) {
 			return exact;
 		}
@@ -178,12 +186,7 @@ public final class FoodBonusRegistry {
 	}
 
 	public static boolean isProvokeFood(ItemStack stack) {
-		if (stack.isEmpty()) {
-			return false;
-		}
-		Identifier key = BuiltInRegistries.ITEM.getKey(stack.getItem());
-		FoodEffect exact = EXACT_EFFECTS.get(key.toString());
-		return exact != null && exact.provokeFood();
+		return resolve(stack).provokeFood();
 	}
 
 	public static boolean isAcceptedExpeditionFood(ItemStack stack) {
@@ -197,12 +200,33 @@ public final class FoodBonusRegistry {
 		Identifier id = BuiltInRegistries.ITEM.getKey(stack.getItem());
 		String idStr = id.toString();
 
+		// 1) Datapack exact item override (reloadable via /reload!)
+		ExpeditionDataManager.DataSnapshot data = ExpeditionDataManager.current();
+		FoodEffect dpExact = data.foodExactOverrides().get(idStr);
+		if (dpExact != null) {
+			return dpExact;
+		}
+
+		// 2) Curated built-in Vanilla / Farmer's Delight / Laowu table
 		FoodEffect exact = EXACT_EFFECTS.get(idStr);
 		if (exact != null) {
 			return exact;
 		}
 
-		// Graceful Farmer's Delight tag-based classification for any additional/addon FD foods
+		// 3) Datapack item-tag rules (zero-code compatibility with Ocean's Delight, Nether's Delight & custom food mods!)
+		for (ExpeditionDataManager.FoodOverrideRule rule : data.foodTagOverrides()) {
+			Identifier tagId = Identifier.tryParse(rule.tagId());
+			if (tagId != null && stack.is(TagKey.create(Registries.ITEM, tagId))) {
+				FoodEffect tpl = rule.effect();
+				return new FoodEffect(
+					idStr, tpl.durationMultiplier(), tpl.bonusRolls(), tpl.rareChanceBonus(), tpl.laowuDelta(),
+					tpl.favoredTerrain(), tpl.favoredExtraRareBonus(), tpl.flavorTranslationKey(),
+					tpl.farmersDelightSpecial(), tpl.provokeFood()
+				);
+			}
+		}
+
+		// 4) Graceful Farmer's Delight tag-based classification for any additional/addon FD foods
 		if (stack.is(FD_FEASTS)) {
 			return new FoodEffect(idStr, 0.76F, 2, 0.34F, -4, null, 0.0F, "laowu.food.fd_feast", true, false);
 		}
@@ -219,7 +243,7 @@ public final class FoodBonusRegistry {
 			return new FoodEffect(idStr, 0.82F, 0, 0.12F, 0, null, 0.0F, "laowu.food.fd_snack", true, false);
 		}
 
-		// Generic fallback for any edible vanilla or third-party mod food via DataComponents.FOOD
+		// 5) Generic fallback for any edible vanilla or third-party mod food via DataComponents.FOOD
 		FoodProperties food = stack.get(DataComponents.FOOD);
 		if (food != null) {
 			return fromNutrition(idStr, food.nutrition(), food.saturation(), "farmersdelight".equals(id.getNamespace()));

@@ -24,7 +24,9 @@ public enum LaowuActionState {
 	NEST_REST(13, 80),
 	STANDOFF(14, 160),
 	CARRIED(15, 40),
-	EARTH_SLAM(16, 26);
+	EARTH_SLAM(16, 26),
+	CHASE_SPRINT(17, 30),
+	VICTORY_GROOM(18, 36);
 
 	private static final LaowuActionState[] DUEL_ENTRIES = new LaowuActionState[]{
 		ENTRY_CRAB_HOP,
@@ -61,7 +63,7 @@ public enum LaowuActionState {
 	}
 
 	public boolean isAggressiveStance() {
-		return this == HISS || this == CHEW_GUM || this == STANDOFF || isCombatAction();
+		return this == HISS || this == CHEW_GUM || this == STANDOFF || this == CHASE_SPRINT || isCombatAction();
 	}
 
 	public static LaowuActionState randomDuelEntry(RandomSource random) {

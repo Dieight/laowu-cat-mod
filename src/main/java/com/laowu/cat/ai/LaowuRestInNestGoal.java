@@ -5,6 +5,7 @@ import com.laowu.LaowuBlocksAndItems;
 import com.laowu.LaowuSounds;
 import com.laowu.cat.LaowuActionState;
 import com.laowu.cat.LaowuCatAccess;
+import com.laowu.config.LaowuConfig;
 import com.laowu.nest.CatNestBlockEntity;
 import java.util.EnumSet;
 import net.minecraft.core.BlockPos;
@@ -258,12 +259,18 @@ public final class LaowuRestInNestGoal extends Goal {
 			if (restTicks == 20 && cat.getOwner() instanceof net.minecraft.server.level.ServerPlayer ownerSp) {
 				LaowuAdvancements.grant(ownerSp, "nest_rest");
 			}
-			// Heal 1.0 HP every 2 seconds while resting in bound nest!
-			if (restTicks % 40 == 0 && cat.getHealth() < cat.getMaxHealth()) {
+			boolean bigNestBonus = LaowuConfig.get().enableBigNestBonuses()
+				&& CatNestBlockEntity.getConnectedClusterSize(serverLevel, nestPos) >= 2;
+			// Connected Large Cat Nest heals +54% faster (every 26 ticks vs 40 ticks) and gently speeds kitten growth!
+			int healInterval = bigNestBonus ? 26 : 40;
+			if (restTicks % healInterval == 0 && cat.getHealth() < cat.getMaxHealth()) {
 				cat.heal(1.0F);
 				serverLevel.sendParticles(ParticleTypes.HEART,
 					cat.getX(), cat.getEyeY() + 0.25, cat.getZ(),
-					2, 0.18, 0.10, 0.18, 0.02);
+					bigNestBonus ? 3 : 2, 0.18, 0.10, 0.18, 0.02);
+			}
+			if (bigNestBonus && cat.isBaby() && restTicks % 6 == 0) {
+				cat.ageUp(1);
 			}
 			// Soft cozy purr periodically (higher pitch for baby kittens!)
 			if (restTicks % 110 == 20) {

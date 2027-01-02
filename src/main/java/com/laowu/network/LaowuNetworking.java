@@ -30,6 +30,8 @@ public final class LaowuNetworking {
 	public static final int BOARD_REMOTE_DISPATCH = 3;
 	public static final int BOARD_REMOTE_RECALL = 4;
 	public static final int BOARD_UNBIND_NEST = 5;
+	public static final int BOARD_BATCH_DISPATCH = 6;
+	public static final int BOARD_BATCH_RECALL = 7;
 
 	public record NestActionPayload(BlockPos nestPos, int action, int terrainId, String expectedCatUuid) implements CustomPacketPayload {
 		public static final Type<NestActionPayload> TYPE =
@@ -157,6 +159,29 @@ public final class LaowuNetworking {
 		}
 	}
 
+	/** S2C push-animation trigger so both first-person and nearby third-person clients see the player's cat-toss arm push! */
+	public record ThrowSwingPayload(int playerEntityId) implements CustomPacketPayload {
+		public static final Type<ThrowSwingPayload> TYPE =
+			new Type<>(Identifier.fromNamespaceAndPath(LaowuMod.MOD_ID, "throw_swing"));
+
+		public static final StreamCodec<RegistryFriendlyByteBuf, ThrowSwingPayload> STREAM_CODEC = new StreamCodec<>() {
+			@Override
+			public ThrowSwingPayload decode(RegistryFriendlyByteBuf buf) {
+				return new ThrowSwingPayload(buf.readVarInt());
+			}
+
+			@Override
+			public void encode(RegistryFriendlyByteBuf buf, ThrowSwingPayload payload) {
+				buf.writeVarInt(payload.playerEntityId);
+			}
+		};
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+	}
+
 	private LaowuNetworking() {
 	}
 
@@ -166,6 +191,7 @@ public final class LaowuNetworking {
 		PayloadTypeRegistry.serverboundPlay().register(BoardActionPayload.TYPE, BoardActionPayload.STREAM_CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(BoardSyncPayload.TYPE, BoardSyncPayload.STREAM_CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ThrowCarriedCatPayload.TYPE, ThrowCarriedCatPayload.STREAM_CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(ThrowSwingPayload.TYPE, ThrowSwingPayload.STREAM_CODEC);
 
 		ServerPlayNetworking.registerGlobalReceiver(ThrowCarriedCatPayload.TYPE, (payload, context) -> {
 			ServerPlayer player = context.player();
@@ -226,12 +252,28 @@ public final class LaowuNetworking {
 						board.unbindNest(payload.targetNestPos());
 						board.refreshAndSync(serverLevel);
 					}
+					case BOARD_BATCH_DISPATCH -> board.batchDispatch(player);
+					case BOARD_BATCH_RECALL -> board.batchRecall(player);
 					default -> {
 					}
 				}
 				syncBoardToPlayer(player, board.createSyncDataForPlayer(serverLevel, player));
 			});
 		});
+	}
+
+	public static void broadcastThrowSwing(ServerPlayer thrower) {
+		if (!(thrower.level() instanceof ServerLevel serverLevel)) {
+			return;
+		}
+		ThrowSwingPayload payload = new ThrowSwingPayload(thrower.getId());
+		for (ServerPlayer viewer : serverLevel.players()) {
+			if (viewer == thrower || viewer.distanceToSqr(thrower) <= 4096.0) {
+				if (ServerPlayNetworking.canSend(viewer, ThrowSwingPayload.TYPE)) {
+					ServerPlayNetworking.send(viewer, payload);
+				}
+			}
+		}
 	}
 
 	private static UUID parseOptionalUuid(String raw) {

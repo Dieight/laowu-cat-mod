@@ -148,6 +148,19 @@ public final class CatNestBlock extends BaseEntityBlock {
 	}
 
 	@Override
+	protected boolean hasAnalogOutputSignal(BlockState state) {
+		return true;
+	}
+
+	@Override
+	protected int getAnalogOutputSignal(BlockState state, Level level, BlockPos pos, Direction direction) {
+		if (level.getBlockEntity(pos) instanceof CatNestBlockEntity nest) {
+			return nest.getComparatorOutput();
+		}
+		return 0;
+	}
+
+	@Override
 	protected InteractionResult useItemOn(
 		ItemStack stack, BlockState state, Level level, BlockPos pos, Player player, InteractionHand hand, BlockHitResult hit
 	) {

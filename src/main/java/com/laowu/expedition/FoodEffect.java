@@ -1,5 +1,6 @@
 package com.laowu.expedition;
 
+import com.laowu.config.LaowuConfig;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import org.jetbrains.annotations.Nullable;
@@ -29,11 +30,11 @@ public record FoodEffect(
 	}
 
 	public int effectiveDurationTicks(ExpeditionTerrain terrain, int laowuValue, float catSpeedMultiplier) {
-		float mult = durationMultiplier * catSpeedMultiplier;
+		float mult = durationMultiplier * catSpeedMultiplier * LaowuConfig.get().expeditionDurationMultiplier();
 		if (favoredTerrain != null && favoredTerrain == terrain) {
 			mult *= 0.85F; // Extra 15% faster in favored terrain
 		}
-		return Math.max(400, Math.round(terrain.baseDurationTicks() * mult));
+		return Math.max(200, Math.round(terrain.baseDurationTicks() * mult));
 	}
 
 	public float effectiveRareBonus(ExpeditionTerrain terrain) {

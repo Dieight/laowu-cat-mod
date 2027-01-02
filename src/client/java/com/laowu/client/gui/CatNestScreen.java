@@ -108,7 +108,7 @@ public final class CatNestScreen extends AbstractContainerScreen<CatNestMenu> {
 		if (this.actionButton != null) {
 			if (busy) {
 				this.actionButton.setMessage(Component.translatable("laowu.nest.btn.recall"));
-				this.actionButton.active = true;
+				this.actionButton.active = !data.ownedByOtherPlayer();
 			} else {
 				this.actionButton.setMessage(Component.translatable("laowu.nest.btn.dispatch"));
 				boolean hasFood = FoodBonusRegistry.isAcceptedExpeditionFood(this.menu.getFoodStack());
@@ -178,6 +178,12 @@ public final class CatNestScreen extends AbstractContainerScreen<CatNestMenu> {
 			Component fd = Component.literal("FD").withStyle(ChatFormatting.DARK_GREEN);
 			int w = this.font.width(fd);
 			graphics.text(this.font, fd, badgeRight - w, 9, 0xFF2F7A32, false);
+			badgeRight -= w + 5;
+		}
+		if (data.clusterSize() >= 2) {
+			Component big = Component.translatable("laowu.nest.badge.big_nest");
+			int w = this.font.width(big);
+			graphics.text(this.font, big, badgeRight - w, 9, 0xFF9E6810, false);
 		}
 
 		// Left card: Cat name & hidden-value-derived playful temperament vibe (never raw number!)
@@ -222,7 +228,10 @@ public final class CatNestScreen extends AbstractContainerScreen<CatNestMenu> {
 		} else if (!data.hasCandidateCat()) {
 			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.status.empty_nest").getString(), 122), 12, 38, 0xFF6B5D50, false);
 		} else {
-			graphics.text(this.font, trimToWidth(Component.translatable("laowu.nest.status.ready").getString(), 122), 12, 38, 0xFF5A4A3A, false);
+			String readyLine = (data.duelWins() > 0 || data.duelLosses() > 0)
+				? Component.translatable("laowu.nest.status.ready_record", data.duelWins(), data.duelLosses()).getString()
+				: Component.translatable("laowu.nest.status.ready").getString();
+			graphics.text(this.font, trimToWidth(readyLine, 122), 12, 38, 0xFF5A4A3A, false);
 		}
 
 		// Footer inside left card: terrain trait / ConvertTable landform note

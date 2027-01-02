@@ -4,10 +4,14 @@ import com.laowu.board.BoardNestEntry;
 import com.laowu.board.DispatchBoardBlock;
 import com.laowu.board.DispatchBoardBlockEntity;
 import com.laowu.cat.LaowuCatNames;
+import com.laowu.config.LaowuConfig;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
@@ -117,6 +121,16 @@ public final class DispatchBoardRenderer implements BlockEntityRenderer<Dispatch
 				}
 				displayList = ordered;
 			}
+			Set<String> distinctOwners = new HashSet<>();
+			for (BoardNestEntry e : state.entries) {
+				if (e.ownerName() != null && !e.ownerName().isEmpty() && e.statusCode() != BoardNestEntry.STATUS_EMPTY) {
+					distinctOwners.add(e.ownerName());
+				}
+			}
+			Minecraft mc = Minecraft.getInstance();
+			String localPlayerName = (mc != null && mc.player != null) ? mc.player.getName().getString() : "";
+			boolean showTagsConfig = LaowuConfig.get().showOwnerTagOnWorldBoard();
+
 			int visible = Math.min(5, displayList.size());
 			for (int i = 0; i < visible; i++) {
 				BoardNestEntry entry = displayList.get(i);
@@ -133,11 +147,27 @@ public final class DispatchBoardRenderer implements BlockEntityRenderer<Dispatch
 				} else {
 					name = Component.translatable("laowu.board.unnamed_nest").getString();
 				}
+				String ownerSuffix = "";
+				if (showTagsConfig
+					&& entry.ownerName() != null && !entry.ownerName().isEmpty()
+					&& entry.statusCode() != BoardNestEntry.STATUS_EMPTY
+					&& (distinctOwners.size() > 1 || (!localPlayerName.isEmpty() && !entry.ownerName().equals(localPlayerName)))) {
+					String tag = entry.ownerName().length() > 5 ? entry.ownerName().substring(0, 5) : entry.ownerName();
+					ownerSuffix = "[" + tag + "]";
+				}
 				String statusTxt = buildCompactStatus(entry);
 				int sw = this.font.width(statusTxt);
-				float nameMaxW = Math.max(30.0F, 104.0F - sw - 4.0F);
+				int nameMaxW = Math.max(30, (int) (104.0F - sw - 4.0F));
+				String renderedName;
+				if (!ownerSuffix.isEmpty()) {
+					int suffixW = this.font.width(ownerSuffix);
+					int catW = Math.max(18, nameMaxW - suffixW);
+					renderedName = trim(name, catW) + ownerSuffix;
+				} else {
+					renderedName = trim(name, nameMaxW);
+				}
 				int nameColor = entry.statusCode() == BoardNestEntry.STATUS_EMPTY ? 0xFF6B6258 : 0xFF2E1E12;
-				drawText(collector, poseStack, trim(name, (int) nameMaxW), left + 4.5F, y + 1.5F, nameColor, light);
+				drawText(collector, poseStack, renderedName, left + 4.5F, y + 1.5F, nameColor, light);
 				drawText(collector, poseStack, statusTxt, right - sw - 1.5F, y + 1.5F, entry.statusColorArgb(), light);
 				y += 15.0F;
 			}

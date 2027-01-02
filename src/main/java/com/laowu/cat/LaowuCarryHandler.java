@@ -4,9 +4,12 @@ import com.laowu.LaowuAdvancements;
 import com.laowu.LaowuBlocksAndItems;
 import com.laowu.LaowuSounds;
 import com.laowu.nest.CatNestBlockEntity;
+import com.laowu.network.LaowuNetworking;
 import java.util.List;
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -45,6 +48,19 @@ public final class LaowuCarryHandler {
 	}
 
 	public static void registerCallbacks() {
+		// Cross-dimension & disconnect instant detach guarantee: never strand a carried cat with NoGravity=true
+		// even if the player changes dimension or disconnects right before the origin chunk unloads!
+		ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, origin, destination) -> {
+			detachCarriedCatInLevel(player, origin);
+			detachCarriedCatInLevel(player, destination);
+		});
+		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+			ServerPlayer player = handler.getPlayer();
+			if (player != null && player.level() instanceof ServerLevel sl) {
+				detachCarriedCatInLevel(player, sl);
+			}
+		});
+
 		// While carrying a cat: right-click Cat Nest -> place & bind; sneak+click ground -> put down gently;
 		// normal empty-hand right-click ground/block -> toss cat forward!
 		UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
@@ -274,6 +290,7 @@ public final class LaowuCarryHandler {
 		carried.fallDistance = 0.0;
 
 		access.laowu$launchForcedDuelThrow(player, preferredTargetUuid, hasExplicitTarget);
+		LaowuNetworking.broadcastThrowSwing(player);
 
 		float pitch = (carried.isBaby() ? 1.28F : 0.96F) + carried.getRandom().nextFloat() * 0.14F;
 		serverLevel.playSound(null, player.blockPosition(), LaowuSounds.CAT_POUNCE, SoundSource.NEUTRAL, 0.95F, pitch);
@@ -283,5 +300,25 @@ public final class LaowuCarryHandler {
 		Component catName = LaowuCatNames.displayComponent(carried);
 		player.sendOverlayMessage(Component.translatable("laowu.carry.thrown", catName).withStyle(ChatFormatting.GOLD));
 		return true;
+	}
+
+	/**
+	 * Immediately detaches any cat carried by {@code player} inside {@code searchLevel}, restoring
+	 * temporary carry NoGravity and setting it cleanly down without losing or duplicating the cat.
+	 */
+	public static int detachCarriedCatInLevel(ServerPlayer player, ServerLevel searchLevel) {
+		int pid = player.getId();
+		int detached = 0;
+		for (Entity e : searchLevel.getAllEntities()) {
+			if (e instanceof Cat cat && cat.isAlive() && ((LaowuCatAccess) cat).laowu$getCarrierId() == pid) {
+				LaowuCatAccess acc = (LaowuCatAccess) cat;
+				acc.laowu$setCarrierId(-1);
+				cat.setDeltaMovement(Vec3.ZERO);
+				cat.fallDistance = 0.0;
+				cat.needsSync = true;
+				detached++;
+			}
+		}
+		return detached;
 	}
 }

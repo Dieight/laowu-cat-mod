@@ -559,6 +559,44 @@ public final class LaowuFelineRigAnimator {
 				t2.xRot = 0.20F;
 				t2.zRot = Mth.sin(state.ageInTicks * 1.1F - 0.6F) * 0.55F * fury;
 			}
+			case CHASE_SPRINT -> {
+				// Low crouched predator pursuit bound ("乘胜追击低伏疾跑") — distinct from upright walk & tucked FLEE!
+				// Strictly clamped limb swing [-0.48..+0.44] keeps zero chest/belly clipping across every phase!
+				float bound = Mth.sin(state.ageInTicks * 2.25F);
+				rig.y += 1.05F - Math.abs(bound) * 0.45F;
+				spine.xRot = 0.08F + 0.07F * bound; // sleek hunter lean forward
+				neck.xRot = -0.16F;
+				head.xRot = 0.08F;
+				jaw.xRot = 0.24F + 0.12F * Math.abs(bound);
+				// Paired cheetah-like bounding stride (front pair vs hind pair out of phase!)
+				fl.xRot = -0.06F + 0.42F * bound;
+				fr.xRot = -0.06F + 0.36F * Mth.sin(state.ageInTicks * 2.25F - 0.45F);
+				hl.xRot = 0.06F - 0.44F * bound;
+				hr.xRot = 0.06F - 0.38F * Mth.sin(state.ageInTicks * 2.25F - 0.45F);
+				// High horizontal rudder tail whipping straight behind for balance!
+				t1.xRot = 1.56F;
+				t1.yRot = Mth.sin(state.ageInTicks * 1.15F) * 0.28F;
+				t2.xRot = 0.04F;
+				t2.zRot = Mth.sin(state.ageInTicks * 1.15F - 0.7F) * 0.32F;
+			}
+			case VICTORY_GROOM -> {
+				// Proud triumphant victory groom / happy petted purr!
+				float env = LaowuRenderData.envelope(p, 0.12F, 0.85F);
+				float lick = 0.5F + 0.5F * Mth.sin(state.ageInTicks * 0.95F);
+				rig.y += 0.35F * env;
+				spine.xRot = -0.16F * env;
+				neck.xRot = 0.14F * env;
+				head.xRot = (0.20F + 0.14F * lick) * env;
+				head.zRot = -0.16F * env;
+				// Gently raised right paw grooming cheek/whiskers (cleanly angled outward!)
+				fr.xRot = (-0.82F - 0.22F * lick) * env;
+				fr.zRot = 0.24F * env;
+				// High happy question-mark tail swaying proudly!
+				t1.xRot = 2.08F * env + 0.9F * (1.0F - env);
+				t1.yRot = Mth.sin(state.ageInTicks * 0.32F) * 0.34F * env;
+				t2.xRot = -0.42F * env;
+				t2.zRot = Mth.sin(state.ageInTicks * 0.32F - 0.6F) * 0.36F * env;
+			}
 			case IDLE -> {
 			}
 		}
@@ -844,6 +882,26 @@ public final class LaowuFelineRigAnimator {
 				jaw.xRot = data.wildFeral() ? 0.35F : 0.0F;
 				t1.xRot = 0.20F;
 				t1.yRot = Mth.sin(state.ageInTicks * 1.2F) * 0.45F;
+			}
+			case CHASE_SPRINT -> {
+				float bound = Mth.sin(state.ageInTicks * 2.5F);
+				rig.y += 0.55F - Math.abs(bound) * 0.25F;
+				spine.xRot = 0.10F + 0.06F * bound;
+				fl.xRot = 0.40F * bound;
+				fr.xRot = 0.36F * Mth.sin(state.ageInTicks * 2.5F - 0.4F);
+				hl.xRot = -0.42F * bound;
+				hr.xRot = -0.36F * Mth.sin(state.ageInTicks * 2.5F - 0.4F);
+				t1.xRot = -0.05F;
+				t1.yRot = Mth.sin(state.ageInTicks * 1.2F) * 0.30F;
+			}
+			case VICTORY_GROOM -> {
+				float env = LaowuRenderData.envelope(p, 0.12F, 0.85F);
+				float lick = 0.5F + 0.5F * Mth.sin(state.ageInTicks * 1.0F);
+				head.xRot = (0.18F + 0.12F * lick) * env;
+				head.zRot = -0.18F * env;
+				fr.xRot = (-0.75F - 0.18F * lick) * env;
+				t1.xRot = -1.10F * env - 0.56F * (1.0F - env);
+				t1.yRot = Mth.sin(state.ageInTicks * 0.40F) * 0.36F * env;
 			}
 			default -> {
 			}

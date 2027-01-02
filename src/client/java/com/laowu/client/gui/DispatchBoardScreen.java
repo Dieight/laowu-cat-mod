@@ -3,6 +3,7 @@ package com.laowu.client.gui;
 import com.laowu.board.BoardNestEntry;
 import com.laowu.board.DispatchBoardMenu;
 import com.laowu.cat.LaowuCatNames;
+import com.laowu.expedition.ExpeditionDiaryBuilder;
 import com.laowu.expedition.ExpeditionTerrain;
 import com.laowu.network.LaowuNetworking;
 import java.util.ArrayList;
@@ -30,13 +31,15 @@ public final class DispatchBoardScreen extends AbstractContainerScreen<DispatchB
 	private Button unbindBtn;
 	private Button prevPageBtn;
 	private Button nextPageBtn;
+	private Button batchDispatchBtn;
+	private Button batchRecallBtn;
 
 	private int pageIndex;
 	private int selectedIndex;
 	private int selectedTerrainId;
 
 	public DispatchBoardScreen(DispatchBoardMenu menu, Inventory playerInventory, Component title) {
-		super(menu, playerInventory, title, 256, 204);
+		super(menu, playerInventory, title, 256, 220);
 		this.titleLabelX = 10;
 		this.titleLabelY = 8;
 	}
@@ -77,7 +80,7 @@ public final class DispatchBoardScreen extends AbstractContainerScreen<DispatchB
 				this.pageIndex--;
 				refreshWidgets();
 			}
-		}).bounds(this.leftPos + 8, this.topPos + 174, 22, 18).build());
+		}).bounds(this.leftPos + 8, this.topPos + 172, 22, 16).build());
 
 		this.nextPageBtn = this.addRenderableWidget(Button.builder(Component.literal(">"), b -> {
 			int totalPages = Math.max(1, (this.menu.syncData().entries().size() + PAGE_SIZE - 1) / PAGE_SIZE);
@@ -85,7 +88,18 @@ public final class DispatchBoardScreen extends AbstractContainerScreen<DispatchB
 				this.pageIndex++;
 				refreshWidgets();
 			}
-		}).bounds(this.leftPos + 88, this.topPos + 174, 22, 18).build());
+		}).bounds(this.leftPos + 88, this.topPos + 172, 22, 16).build());
+
+		// Batch Dispatch & Batch Recall controls for one-click multi-cat management
+		this.batchDispatchBtn = this.addRenderableWidget(Button.builder(
+			Component.translatable("laowu.board.btn.batch_dispatch"),
+			b -> sendBoardAction(BlockPos.ZERO, LaowuNetworking.BOARD_BATCH_DISPATCH, 0)
+		).bounds(this.leftPos + 8, this.topPos + 192, 50, 16).build());
+
+		this.batchRecallBtn = this.addRenderableWidget(Button.builder(
+			Component.translatable("laowu.board.btn.batch_recall"),
+			b -> sendBoardAction(BlockPos.ZERO, LaowuNetworking.BOARD_BATCH_RECALL, 0)
+		).bounds(this.leftPos + 60, this.topPos + 192, 50, 16).build());
 
 		// Right detail pane: 6 terrain buttons (2 columns x 3 rows)
 		ExpeditionTerrain[] terrains = ExpeditionTerrain.values();
@@ -177,20 +191,34 @@ public final class DispatchBoardScreen extends AbstractContainerScreen<DispatchB
 		this.prevPageBtn.active = this.pageIndex > 0;
 		this.nextPageBtn.active = this.pageIndex + 1 < totalPages;
 
+		boolean anyBatchDispatch = false;
+		boolean anyBatchRecall = false;
+		for (BoardNestEntry e : entries) {
+			if (!e.ownedByOtherPlayer()) {
+				if (e.isExpeditionBusy()) {
+					anyBatchRecall = true;
+				} else if (e.dispatchable() && e.foodValid() && !e.targetCatUuid().isEmpty()) {
+					anyBatchDispatch = true;
+				}
+			}
+		}
+		this.batchDispatchBtn.active = anyBatchDispatch;
+		this.batchRecallBtn.active = anyBatchRecall;
+
 		BoardNestEntry sel = currentSelected();
 		boolean usable = sel != null && sel.statusCode() != BoardNestEntry.STATUS_UNLOADED
 			&& sel.statusCode() != BoardNestEntry.STATUS_MISSING;
 		boolean busy = sel != null && sel.isExpeditionBusy();
 		for (Button tb : this.terrainButtons) {
 			tb.setVisible(sel != null);
-			tb.active = usable && !busy;
+			tb.active = usable && !busy && !sel.ownedByOtherPlayer();
 		}
 		this.dispatchOrRecallBtn.setVisible(sel != null);
 		this.unbindBtn.setVisible(sel != null);
 		if (sel != null) {
 			if (busy) {
 				this.dispatchOrRecallBtn.setMessage(Component.translatable("laowu.nest.btn.recall"));
-				this.dispatchOrRecallBtn.active = usable;
+				this.dispatchOrRecallBtn.active = usable && !sel.ownedByOtherPlayer();
 			} else {
 				this.dispatchOrRecallBtn.setMessage(Component.translatable("laowu.nest.btn.dispatch"));
 				this.dispatchOrRecallBtn.active = usable && sel.foodValid() && sel.dispatchable()
@@ -228,8 +256,8 @@ public final class DispatchBoardScreen extends AbstractContainerScreen<DispatchB
 		graphics.fill(x + 2, y + 2, x + this.imageWidth - 2, y + this.imageHeight - 2, 0xFF8B6343);
 		graphics.fill(x + 4, y + 22, x + this.imageWidth - 4, y + this.imageHeight - 4, 0xFFEADBC4);
 		// Left list card & right detail card
-		graphics.fill(x + 6, y + 24, x + 112, y + 196, 0xFFDFCCA9);
-		graphics.fill(x + 116, y + 24, x + 250, y + 196, 0xFFF2E6D2);
+		graphics.fill(x + 6, y + 24, x + 112, y + 212, 0xFFDFCCA9);
+		graphics.fill(x + 116, y + 24, x + 250, y + 212, 0xFFF2E6D2);
 
 		// Highlight currently selected list row & terrain button
 		BoardNestEntry sel = currentSelected();
@@ -267,7 +295,7 @@ public final class DispatchBoardScreen extends AbstractContainerScreen<DispatchB
 		List<BoardNestEntry> entries = this.menu.syncData().entries();
 		int totalPages = Math.max(1, (entries.size() + PAGE_SIZE - 1) / PAGE_SIZE);
 		String pageTxt = (this.pageIndex + 1) + "/" + totalPages;
-		graphics.text(this.font, pageTxt, 59 - this.font.width(pageTxt) / 2, 179, 0xFF4A3728, false);
+		graphics.text(this.font, pageTxt, 59 - this.font.width(pageTxt) / 2, 176, 0xFF4A3728, false);
 
 		BoardNestEntry sel = currentSelected();
 		if (sel == null) {
@@ -327,11 +355,24 @@ public final class DispatchBoardScreen extends AbstractContainerScreen<DispatchB
 		}
 		graphics.text(this.font, trim(bindNote, 126), 120, 82, bindColor, false);
 
-		// Latest diary snippet at bottom of right card
+		// Compact duel tally & connected large-nest bonus readout above diary snippet
+		StringBuilder meta = new StringBuilder();
+		if (sel.duelWins() > 0 || sel.duelLosses() > 0) {
+			meta.append(Component.translatable("laowu.board.duel_record", sel.duelWins(), sel.duelLosses()).getString());
+		}
+		if (sel.clusterSize() >= 2) {
+			if (!meta.isEmpty()) meta.append(" · ");
+			meta.append(Component.translatable("laowu.board.big_nest_bonus", sel.clusterSize()).getString());
+		}
+		if (!meta.isEmpty()) {
+			graphics.text(this.font, trim(meta.toString(), 126), 120, 176, 0xFF8C5320, false);
+		}
+
+		// Latest diary snippet at bottom of right card (client-localized!)
 		String diary = sel.lastDiarySummary().isEmpty()
 			? Component.translatable("laowu.board.no_diary").getString()
-			: sel.lastDiarySummary();
-		graphics.text(this.font, trim(diary, 126), 120, 178, 0xFF5A4838, false);
+			: ExpeditionDiaryBuilder.renderEventComponent(sel.lastDiarySummary()).getString();
+		graphics.text(this.font, trim(diary, 126), 120, 192, 0xFF5A4838, false);
 	}
 
 	private static String displayEntryName(BoardNestEntry e) {

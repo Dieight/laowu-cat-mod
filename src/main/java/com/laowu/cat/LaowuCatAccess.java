@@ -134,4 +134,20 @@ public interface LaowuCatAccess {
 	void laowu$setCarrierId(int entityId);
 
 	boolean laowu$isCarried();
+
+	// === v1.3.0: Persistent Duel Records, Victory Flourish & Petting Soothe Cooldown ===
+
+	int laowu$getDuelWins();
+
+	int laowu$getDuelLosses();
+
+	String laowu$getLastDuelRivalName();
+
+	void laowu$recordDuelResult(boolean won, String rivalName);
+
+	void laowu$triggerVictoryFlourish();
+
+	int laowu$getSootheCooldown();
+
+	void laowu$setSootheCooldown(int ticks);
 }

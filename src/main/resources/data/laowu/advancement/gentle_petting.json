@@ -1,0 +1,22 @@
+{
+  "parent": "laowu:root",
+  "display": {
+    "icon": {
+      "id": "laowu:cat_teaser"
+    },
+    "title": {
+      "translate": "advancement.laowu.gentle_petting.title"
+    },
+    "description": {
+      "translate": "advancement.laowu.gentle_petting.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

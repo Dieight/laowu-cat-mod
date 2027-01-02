@@ -99,9 +99,10 @@ class CombatEvaluatorAndV110Test {
 
 	@Test
 	void v120ActionStatesSoundsRecipesAnd9TutorialAdvancementsAreComplete() throws Exception {
-		// 17 action states (including STANDOFF, CARRIED & EARTH_SLAM) with 4 distinct duel entry animations
-		assertEquals(17, LaowuActionState.values().length);
+		// 19 action states (including STANDOFF, CARRIED, EARTH_SLAM, CHASE_SPRINT & VICTORY_GROOM) with 4 distinct duel entries
+		assertEquals(19, LaowuActionState.values().length);
 		assertTrue(LaowuActionState.EARTH_SLAM.isCombatAction(), "EARTH_SLAM must be a combat action");
+		assertTrue(LaowuActionState.CHASE_SPRINT.isAggressiveStance(), "CHASE_SPRINT must be an aggressive stance");
 		int entryCount = 0;
 		for (LaowuActionState st : LaowuActionState.values()) {
 			assertEquals(st, LaowuActionState.byId(st.id()));
@@ -109,7 +110,7 @@ class CombatEvaluatorAndV110Test {
 		}
 		assertEquals(4, entryCount, "Expected 4 distinct cat duel entry animations");
 
-		// Verify sounds.json references exist as non-empty OGG files on classpath
+		// Verify sounds.json references exist as non-empty OGG files on classpath (all 62 unchanged per user instruction!)
 		try (InputStream in = getClass().getResourceAsStream("/assets/laowu/sounds.json")) {
 			assertNotNull(in, "Missing sounds.json");
 			JsonObject root = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject();
@@ -129,16 +130,16 @@ class CombatEvaluatorAndV110Test {
 			assertEquals(62, totalFiles, "Expected all 62 OGG sound files to be referenced and valid");
 		}
 
-		// Verify all 11 vanilla tutorial advancements & 3 recipes exist and parse cleanly
+		// Verify all 12 vanilla tutorial advancements & 5 recipes exist and parse cleanly
 		for (String adv : List.of("root", "first_nest", "keepsake_resonance", "grab_and_toss", "big_nest",
-			"first_diary", "dispatch_board", "nest_rest", "elder_whisper", "cat_duel", "dog_food_rage")) {
+			"first_diary", "dispatch_board", "nest_rest", "elder_whisper", "cat_duel", "dog_food_rage", "gentle_petting")) {
 			try (InputStream in = getClass().getResourceAsStream("/data/laowu/advancement/" + adv + ".json")) {
 				assertNotNull(in, "Missing tutorial advancement: " + adv);
 				JsonObject obj = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject();
 				assertTrue(obj.has("display") && obj.has("criteria"), "Malformed advancement: " + adv);
 			}
 		}
-		for (String rec : List.of("cat_nest", "elder_whisper", "dispatch_board")) {
+		for (String rec : List.of("cat_nest", "elder_whisper", "dispatch_board", "cat_teaser", "catnip_treat")) {
 			try (InputStream in = getClass().getResourceAsStream("/data/laowu/recipe/" + rec + ".json")) {
 				assertNotNull(in, "Missing recipe: " + rec);
 				JsonObject obj = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject();

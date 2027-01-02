@@ -4,6 +4,7 @@ import com.laowu.LaowuSounds;
 import com.laowu.cat.LaowuActionState;
 import com.laowu.cat.LaowuCatAccess;
 import com.laowu.cat.LaowuCombatEvaluator;
+import com.laowu.cat.LaowuTemperament;
 import java.util.EnumSet;
 import java.util.UUID;
 import net.minecraft.core.particles.ParticleTypes;
@@ -87,6 +88,7 @@ public final class LaowuChaseGoal extends Goal {
 		access.laowu$setRestingInNest(false);
 		cat.setInSittingPose(false);
 		cat.setSprinting(true);
+		access.laowu$startAction(LaowuActionState.CHASE_SPRINT, LaowuActionState.CHASE_SPRINT.defaultDurationTicks());
 		repathTicks = 0;
 		swatCooldown = 6;
 		pounceCooldown = 14;
@@ -114,7 +116,14 @@ public final class LaowuChaseGoal extends Goal {
 	public void stop() {
 		cat.setSprinting(false);
 		cat.getNavigation().stop();
+		boolean endedNormally = cat.isAlive() && !access.laowu$isCarried() && !access.laowu$isDeparting()
+			&& access.laowu$getRetreatTicks() <= 0 && !access.laowu$isInDuel();
 		access.laowu$cancelChase();
+		if (endedNormally) {
+			access.laowu$triggerVictoryFlourish();
+		} else if (access.laowu$getActionState() == LaowuActionState.CHASE_SPRINT) {
+			access.laowu$startAction(LaowuActionState.IDLE, 1);
+		}
 	}
 
 	@Override
@@ -129,6 +138,11 @@ public final class LaowuChaseGoal extends Goal {
 		}
 		cat.setSprinting(true);
 		cat.getLookControl().setLookAt(target, 45.0F, 40.0F);
+		LaowuActionState curAct = access.laowu$getActionState();
+		if (curAct != LaowuActionState.POUNCE && curAct != LaowuActionState.SWIPE_LEFT && curAct != LaowuActionState.SWIPE_RIGHT
+			&& (curAct != LaowuActionState.CHASE_SPRINT || access.laowu$getActionTicks() < 8)) {
+			access.laowu$startAction(LaowuActionState.CHASE_SPRINT, LaowuActionState.CHASE_SPRINT.defaultDurationTicks());
+		}
 
 		if (swatCooldown > 0) swatCooldown--;
 		if (pounceCooldown > 0) pounceCooldown--;
@@ -184,7 +198,7 @@ public final class LaowuChaseGoal extends Goal {
 		if (!(cat.level() instanceof ServerLevel serverLevel)) {
 			return;
 		}
-		float raw = 0.70F + (laowu / 100.0F) * 0.75F;
+		float raw = LaowuTemperament.scaleCombatDamage(0.70F + (laowu / 100.0F) * 0.75F);
 		float safeDamage = LaowuCombatEvaluator.clampNonLethalDuelDamage(
 			target.getHealth(), target.getMaxHealth(), target.isTame(), raw);
 		if (safeDamage > 0.05F) {
