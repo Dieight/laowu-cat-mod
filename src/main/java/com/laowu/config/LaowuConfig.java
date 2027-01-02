@@ -13,6 +13,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import net.fabricmc.loader.api.FabricLoader;
 
 /**
@@ -108,12 +110,29 @@ public final class LaowuConfig {
 
 	private static volatile Values active = Values.DEFAULTS;
 	private static volatile Path configPath;
+	private static final List<Consumer<Values>> CHANGE_LISTENERS = new CopyOnWriteArrayList<>();
 
 	private LaowuConfig() {
 	}
 
 	public static Values get() {
 		return active;
+	}
+
+	public static void addChangeListener(Consumer<Values> listener) {
+		if (listener != null && !CHANGE_LISTENERS.contains(listener)) {
+			CHANGE_LISTENERS.add(listener);
+		}
+	}
+
+	private static void notifyChangeListeners(Values updated) {
+		for (Consumer<Values> listener : CHANGE_LISTENERS) {
+			try {
+				listener.accept(updated);
+			} catch (Exception e) {
+				LaowuMod.LOGGER.warn("LaowuConfig change listener error: {}", e.getMessage());
+			}
+		}
 	}
 
 	public static Path defaultConfigPath() {
@@ -138,6 +157,7 @@ public final class LaowuConfig {
 					active = parsed;
 					// Rewrite normalized/clamped JSON if any new fields were added in v1.3.0
 					saveToPath(path, parsed);
+					notifyChangeListeners(parsed);
 					return parsed;
 				}
 			} catch (Exception e) {
@@ -146,6 +166,7 @@ public final class LaowuConfig {
 		}
 		active = Values.DEFAULTS;
 		saveToPath(path, active);
+		notifyChangeListeners(active);
 		return active;
 	}
 
@@ -158,12 +179,14 @@ public final class LaowuConfig {
 		if (configPath != null) {
 			saveToPath(configPath, active);
 		}
+		notifyChangeListeners(active);
 		return active;
 	}
 
 	/** Test hook to apply specific values in-memory without touching disk config. */
 	public static void setActiveForTest(Values values) {
 		active = values == null ? Values.DEFAULTS : values.clamped();
+		notifyChangeListeners(active);
 	}
 
 	public static void saveToPath(Path path, Values values) {
@@ -207,6 +230,7 @@ public final class LaowuConfig {
 			if (configPath != null) {
 				saveToPath(configPath, active);
 			}
+			notifyChangeListeners(active);
 			return Optional.empty();
 		} catch (IllegalArgumentException e) {
 			return Optional.of("Invalid value '" + rawValue + "' for " + key);

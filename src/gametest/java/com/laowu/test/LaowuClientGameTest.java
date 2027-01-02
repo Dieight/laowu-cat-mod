@@ -10,8 +10,10 @@ import com.laowu.cat.LaowuCarryHandler;
 import com.laowu.cat.LaowuCatAccess;
 import com.laowu.cat.LaowuCatNames;
 import com.laowu.cat.LaowuTemperament;
+import com.laowu.client.LaowuClientConfigSync;
 import com.laowu.client.gui.CatNestScreen;
 import com.laowu.client.gui.DispatchBoardScreen;
+import com.laowu.client.render.DispatchBoardRenderer;
 import com.laowu.client.render.PlayerCarryRenderData;
 import com.laowu.config.LaowuConfig;
 import com.laowu.expedition.ConvertTableCompat;
@@ -29,6 +31,7 @@ import com.laowu.nest.CatNestState;
 import com.laowu.network.LaowuNetworking;
 import java.io.IOException;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -50,14 +53,19 @@ import net.fabricmc.fabric.api.client.gametest.v1.screenshot.TestScreenshotOptio
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.CameraType;
+import net.minecraft.client.resources.language.ClientLanguage;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.locale.Language;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
+import net.minecraft.network.protocol.game.ServerboundInteractPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
@@ -83,7 +91,9 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.ComparatorBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.level.storage.ValueOutput;
@@ -4906,7 +4916,9 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 		context.runOnClient(mc -> mc.player.closeContainer());
 		context.waitTicks(2);
 
-		// Verify BOTH Player0 nests cleanly recalled + test Comparator loot signals (2..14 & 15)!
+		// Verify BOTH Player0 nests cleanly recalled + test PHYSICAL Comparator & Redstone Dust signals (0, 1, 2, 8, 14, 15)!
+		BlockPos compPos = n1.west();
+		BlockPos wirePos = compPos.west();
 		singleplayer.getServer().runOnServer(server -> {
 			ServerLevel level = server.overworld();
 			CatNestBlockEntity be1 = (CatNestBlockEntity) level.getBlockEntity(n1);
@@ -4916,22 +4928,70 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 				|| be2.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 2) {
 				throw new AssertionError("P6-A(batchRecall): Failed clean recall/refund!");
 			}
-			// Comparator partial loot (2..14) & full 9/9 loot (15)
-			be1.setItem(CatNestBlockEntity.LOOT_START, new ItemStack(Items.EMERALD, 4));
-			int partialSig = level.getBlockState(n1).getAnalogOutputSignal(level, n1, Direction.NORTH);
-			if (partialSig < 2 || partialSig > 14) {
-				throw new AssertionError("P6-A(comparator): Expected partial loot signal in 2..14, got " + partialSig);
+			// Place physical vanilla Comparator (FACING=EAST reads n1 on its East, outputs West into wirePos!)
+			level.setBlock(compPos, Blocks.COMPARATOR.defaultBlockState()
+				.setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST), 3);
+			level.setBlock(wirePos, Blocks.REDSTONE_WIRE.defaultBlockState(), 3);
+			be1.setChanged();
+		});
+		context.waitTicks(4);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			CatNestBlockEntity be1 = (CatNestBlockEntity) level.getBlockEntity(n1);
+			ComparatorBlockEntity compBe = (ComparatorBlockEntity) level.getBlockEntity(compPos);
+			int wire0 = level.getBlockState(wirePos).getValue(BlockStateProperties.POWER);
+			if (compBe == null || compBe.getOutputSignal() != 0 || wire0 != 0) {
+				throw new AssertionError("R31-04(comparator-0): Expected idle physical comparator=0/wire=0, got "
+					+ (compBe != null ? compBe.getOutputSignal() : -1) + "/" + wire0);
 			}
-			for (int s = CatNestBlockEntity.LOOT_START; s < CatNestBlockEntity.TOTAL_SLOTS; s++) {
-				be1.setItem(s, new ItemStack(Items.DIAMOND, 1));
+			// 1 single item -> level 2
+			be1.setItem(CatNestBlockEntity.LOOT_START, new ItemStack(Items.EMERALD, 1));
+		});
+		context.waitTicks(4);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			CatNestBlockEntity be1 = (CatNestBlockEntity) level.getBlockEntity(n1);
+			ComparatorBlockEntity compBe = (ComparatorBlockEntity) level.getBlockEntity(compPos);
+			int wire2 = level.getBlockState(wirePos).getValue(BlockStateProperties.POWER);
+			if (compBe.getOutputSignal() != 2 || wire2 != 2) {
+				throw new AssertionError("R31-04(comparator-2): Expected 1-item physical comparator=2/wire=2, got "
+					+ compBe.getOutputSignal() + "/" + wire2);
 			}
-			int fullSig = level.getBlockState(n1).getAnalogOutputSignal(level, n1, Direction.NORTH);
-			if (fullSig != 15) {
-				throw new AssertionError("P6-A(comparator): Expected 9/9 occupied loot signal=15, got " + fullSig);
+			// 8 full stacks (slots 2..9 full, slot 10 empty) -> MUST output exact level 14!
+			for (int s = CatNestBlockEntity.LOOT_START; s < CatNestBlockEntity.LOOT_START + 8; s++) {
+				be1.setItem(s, new ItemStack(Items.EMERALD, 64));
+			}
+			be1.setItem(CatNestBlockEntity.LOOT_START + 8, ItemStack.EMPTY);
+		});
+		context.waitTicks(4);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			CatNestBlockEntity be1 = (CatNestBlockEntity) level.getBlockEntity(n1);
+			ComparatorBlockEntity compBe = (ComparatorBlockEntity) level.getBlockEntity(compPos);
+			int nest14 = level.getBlockState(n1).getAnalogOutputSignal(level, n1, Direction.WEST);
+			int wire14 = level.getBlockState(wirePos).getValue(BlockStateProperties.POWER);
+			if (nest14 != 14 || compBe.getOutputSignal() != 14 || wire14 != 14) {
+				throw new AssertionError("R31-04(comparator-14): Expected 8 full stacks nest=14/comp=14/wire=14, got "
+					+ nest14 + "/" + compBe.getOutputSignal() + "/" + wire14);
+			}
+			// 9th slot occupied -> level 15!
+			be1.setItem(CatNestBlockEntity.LOOT_START + 8, new ItemStack(Items.DIAMOND, 1));
+		});
+		context.waitTicks(4);
+		singleplayer.getServer().runOnServer(server -> {
+			ServerLevel level = server.overworld();
+			CatNestBlockEntity be1 = (CatNestBlockEntity) level.getBlockEntity(n1);
+			ComparatorBlockEntity compBe = (ComparatorBlockEntity) level.getBlockEntity(compPos);
+			int wire15 = level.getBlockState(wirePos).getValue(BlockStateProperties.POWER);
+			if (compBe.getOutputSignal() != 15 || wire15 != 15) {
+				throw new AssertionError("R31-04(comparator-15): Expected 9/9 occupied comp=15/wire=15, got "
+					+ compBe.getOutputSignal() + "/" + wire15);
 			}
 			for (int s = CatNestBlockEntity.LOOT_START; s < CatNestBlockEntity.TOTAL_SLOTS; s++) {
 				be1.setItem(s, ItemStack.EMPTY);
 			}
+			level.setBlock(compPos, Blocks.AIR.defaultBlockState(), 3);
+			level.setBlock(wirePos, Blocks.AIR.defaultBlockState(), 3);
 
 			// 3) Connected Big Nest faster healing (26t < 35t!) on injured bound adult cat
 			Cat hurtCat = batchCats[0];
@@ -5098,6 +5158,7 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 				break;
 			}
 		}
+		final Component[] diaryPagesToVerify = new Component[2];
 		singleplayer.getServer().runOnServer(server -> {
 			LaowuCatAccess cAcc = (LaowuCatAccess) duelSuite[0];
 			LaowuCatAccess rAcc = (LaowuCatAccess) duelSuite[1];
@@ -5113,33 +5174,145 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 				throw new AssertionError("P6-A(record): Duel record did not increment! wins=" + cAcc.laowu$getDuelWins()
 					+ ", losses=" + rAcc.laowu$getDuelLosses() + ", rival=" + cAcc.laowu$getLastDuelRivalName());
 			}
-			// Verify diary generated for ChampCat carries localized duel record component
-			ExpeditionLootGenerator.ExpeditionOutcome out = ExpeditionLootGenerator.generate(
-				ExpeditionTerrain.LOWLAND, FoodBonusRegistry.lookupById("laowu:catnip_treat"),
-				cAcc.laowu$getLaowuValue(), null, RandomSource.create(130L));
-			ItemStack diary = ExpeditionDiaryBuilder.createDiary(
-				LaowuCatNames.storedName(duelSuite[0]), cAcc.laowu$getLaowuValue(), ExpeditionTerrain.LOWLAND,
-				"Catnip", out, cAcc.laowu$getDuelWins(), cAcc.laowu$getDuelLosses(), cAcc.laowu$getLastDuelRivalName());
-			var book = diary.get(DataComponents.WRITTEN_BOOK_CONTENT);
-			if (book == null || book.pages().size() != 2) {
-				throw new AssertionError("P6-A(diary): Malformed v1.3.0 localized diary!");
+			// R31-03: Dispatch real cats through CatNestBlockEntity with plain vanilla Bread AND anvil-renamed Bread,
+			// extract the ACTUAL WrittenBookContent diaries, and verify the SAME book dynamically renders "面包" / "Bread"
+			// across zh_cn & en_us while preserving custom anvil names and legacy literal strings!
+			ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
+			ServerLevel level = (ServerLevel) player.level();
+			BlockPos diaryNestPos = base.offset(0, 0, 2);
+			level.setBlock(diaryNestPos, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+			CatNestBlockEntity dNest = (CatNestBlockEntity) level.getBlockEntity(diaryNestPos);
+			duelSuite[0].setPos(diaryNestPos.getX() + 0.5, diaryNestPos.getY(), diaryNestPos.getZ() - 0.8);
+			duelSuite[0].setOrderedToSit(true);
+			((LaowuCatAccess) duelSuite[0]).laowu$endCatDuel(false);
+			((LaowuCatAccess) duelSuite[0]).laowu$cancelChase();
+
+			// (a) Plain vanilla Bread (no custom name)
+			dNest.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.BREAD, 1));
+			if (!dNest.tryStartExpedition(player, ExpeditionTerrain.LOWLAND, duelSuite[0].getUUID())
+				|| !dNest.forceCompleteNow(RandomSource.create(3103L))) {
+				throw new AssertionError("R31-03(plainDiary): Failed completing real expedition with plain Bread!");
 			}
+			ItemStack plainDiary = ItemStack.EMPTY;
+			for (int s = CatNestBlockEntity.LOOT_START; s < CatNestBlockEntity.TOTAL_SLOTS; s++) {
+				ItemStack st = dNest.getItem(s);
+				if (st.is(LaowuBlocksAndItems.EXPEDITION_DIARY)) {
+					plainDiary = st.copy();
+					break;
+				}
+			}
+			for (int s = CatNestBlockEntity.LOOT_START; s < CatNestBlockEntity.TOTAL_SLOTS; s++) {
+				dNest.setItem(s, ItemStack.EMPTY);
+			}
+			// (b) Anvil custom-named Bread ("老吴特调干粮")
+			ItemStack customBread = new ItemStack(Items.BREAD, 1);
+			customBread.set(DataComponents.CUSTOM_NAME, Component.literal("老吴特调干粮"));
+			dNest.setItem(CatNestBlockEntity.SLOT_FOOD, customBread);
+			Cat returnedChamp = (Cat) level.getEntity(dNest.getBoundCatUuid());
+			if (returnedChamp == null || !dNest.tryStartExpedition(player, ExpeditionTerrain.LOWLAND, returnedChamp.getUUID())
+				|| !dNest.forceCompleteNow(RandomSource.create(3104L))) {
+				throw new AssertionError("R31-03(customDiary): Failed completing real expedition with custom-named Bread!");
+			}
+			ItemStack customDiary = ItemStack.EMPTY;
+			for (int s = CatNestBlockEntity.LOOT_START; s < CatNestBlockEntity.TOTAL_SLOTS; s++) {
+				ItemStack st = dNest.getItem(s);
+				if (st.is(LaowuBlocksAndItems.EXPEDITION_DIARY)) {
+					customDiary = st.copy();
+					break;
+				}
+			}
+			// Clean up temporary diary nest & cats
+			for (int s = 0; s < CatNestBlockEntity.TOTAL_SLOTS; s++) {
+				dNest.setItem(s, ItemStack.EMPTY);
+			}
+			Cat restoredFinal = dNest.getBoundCatUuid() != null ? (Cat) level.getEntity(dNest.getBoundCatUuid()) : null;
+			if (restoredFinal != null && restoredFinal.isAlive()) restoredFinal.discard();
+			level.setBlock(diaryNestPos, Blocks.AIR.defaultBlockState(), 3);
 			for (Cat c : duelSuite) {
 				if (c != null && c.isAlive()) c.discard();
+			}
+
+			var plainBook = plainDiary.get(DataComponents.WRITTEN_BOOK_CONTENT);
+			var customBook = customDiary.get(DataComponents.WRITTEN_BOOK_CONTENT);
+			if (plainBook == null || plainBook.pages().size() != 2 || customBook == null || customBook.pages().size() != 2) {
+				throw new AssertionError("R31-03(diary): Missing generated WrittenBookContent!");
+			}
+			Component plainPage1 = plainBook.pages().get(0).raw();
+			Component customPage1 = customBook.pages().get(0).raw();
+			if (!componentContainsTranslationKey(plainPage1, "item.minecraft.bread")) {
+				throw new AssertionError("R31-03(plainDiary): Plain bread diary page 1 lost TranslatableContents(item.minecraft.bread)! page1=" + plainPage1);
+			}
+			diaryPagesToVerify[0] = plainPage1;
+			diaryPagesToVerify[1] = customPage1;
+		});
+		// Switch client language en_us <-> zh_cn on the EXACT SAME book pages!
+		context.runOnClient(mc -> {
+			Language prevLang = Language.getInstance();
+			try {
+				ClientLanguage enLang = ClientLanguage.loadFrom(mc.getResourceManager(), List.of("en_us"), false);
+				ClientLanguage zhLang = ClientLanguage.loadFrom(mc.getResourceManager(), List.of("en_us", "zh_cn"), false);
+				Component legacyPage1 = ExpeditionDiaryBuilder.buildPages(
+					"laowu.coat_name.red", 55, ExpeditionTerrain.LOWLAND, "旧档烤鱼",
+					List.of("laowu.diary.event.food_bread"), List.of(), false, 0, 0, "").get(0);
+
+				Language.inject(enLang);
+				String plainEn = diaryPagesToVerify[0].getString();
+				String customEn = diaryPagesToVerify[1].getString();
+				String legacyEn = legacyPage1.getString();
+				if (!plainEn.contains("Bread") || plainEn.contains("面包")) {
+					throw new AssertionError("R31-03(en_us): Same plain diary failed rendering 'Bread' in en_us! text=" + plainEn);
+				}
+				if (!customEn.contains("老吴特调干粮") || !legacyEn.contains("旧档烤鱼")) {
+					throw new AssertionError("R31-03(en_us): Custom/legacy ration lost in en_us!");
+				}
+
+				Language.inject(zhLang);
+				String plainZh = diaryPagesToVerify[0].getString();
+				String customZh = diaryPagesToVerify[1].getString();
+				String legacyZh = legacyPage1.getString();
+				if (!plainZh.contains("面包")) {
+					throw new AssertionError("R31-03(zh_cn): Same plain diary failed rendering '面包' in zh_cn! text=" + plainZh);
+				}
+				if (!customZh.contains("老吴特调干粮") || !legacyZh.contains("旧档烤鱼")) {
+					throw new AssertionError("R31-03(zh_cn): Custom/legacy ration lost in zh_cn!");
+				}
+			} finally {
+				Language.inject(prevLang);
 			}
 		});
 		context.waitTicks(2);
 	}
 
+	private static boolean componentContainsTranslationKey(Component comp, String targetKey) {
+		if (comp.getContents() instanceof TranslatableContents tc) {
+			if (targetKey.equals(tc.getKey())) {
+				return true;
+			}
+			for (Object arg : tc.getArgs()) {
+				if (arg instanceof Component ac && componentContainsTranslationKey(ac, targetKey)) {
+					return true;
+				}
+			}
+		}
+		for (Component sib : comp.getSiblings()) {
+			if (componentContainsTranslationKey(sib, targetKey)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/**
-	 * P6-B: REAL Dedicated Server + True Two-Player Concurrent Networking Regression!
-	 * Connects real networked client Player0 to a real {@link TestDedicatedServerContext} alongside a live second
-	 * {@link ServerPlayer} (PlayerTwo) backed by an in-memory Netty EmbeddedChannel + ServerGamePacketListenerImpl, verifying:
-	 * 1) Same-tick simultaneous grab race on 1 cat -> strictly 1 winner, 0 clones
-	 * 2) Same-tick simultaneous dispatch race on 1 unbound nest -> strictly 1 winner, 1 food consumed
-	 * 3) Cross-player recall guard -> PlayerTwo cannot cancel Player0's expedition (direct / remote / batch!)
-	 * 4) Cross-dimension carry safety -> Player0 teleports Overworld -> Nether -> carried cat immediately detaches with NoGravity=false
-	 * 5) Live Board sync resilience -> PlayerTwo breaks a bound nest while Player0 has DispatchBoardScreen open -> STATUS_MISSING without crash!
+	 * R31-01 + R31-02 + P6-B: REAL Dedicated Server + TWO INDEPENDENT TCP NETWORK PLAYER CONNECTIONS!
+	 * Connects real graphics client Player0 ({@code dedicated.connect()}) AND a completely separate
+	 * TCP loopback protocol client PlayerTwo ({@link TestProtocolPlayerClient}) to the same real
+	 * {@link TestDedicatedServerContext}, verifying:
+	 * A) R31-01: Non-OP Survival TCP PlayerTwo CAN run /laowu config get, CANNOT run set/reload/reset; OP Player0 CAN!
+	 * B) R31-02: Server showOwnerTagOnWorldBoard hot toggle & disconnect/reconnect syncs to BOTH independent clients!
+	 * C) Preserved server-side deterministic exclusivity regression!
+	 * D) Two independent TCP input streams concurrently racing to grab 1 cat, dispatch 1 unbound nest,
+	 *    refusing cross-player recalls across Nest/Board/Batch packets, live nest break + unbind visible on BOTH
+	 *    open clients, and Overworld -> Nether cross-dimension carry detach!
 	 */
 	private static void runV130DedicatedServerMultiplayerRegression(ClientGameTestContext context) {
 		try {
@@ -5149,178 +5322,498 @@ public final class LaowuClientGameTest implements FabricClientGameTest {
 		}
 		Properties serverProps = new Properties();
 		serverProps.setProperty("level-type", "minecraft:flat");
+		serverProps.setProperty("max-players", "8");
+		serverProps.setProperty("white-list", "false");
+		serverProps.setProperty("online-mode", "false");
 		serverProps.setProperty("spawn-protection", "0");
 		serverProps.setProperty("allow-nether", "true");
 		serverProps.setProperty("view-distance", "4");
 		serverProps.setProperty("simulation-distance", "4");
-		try (TestDedicatedServerContext dedicated = context.worldBuilder().createServer(serverProps);
-			TestDedicatedServerConnection conn = dedicated.connect()) {
-			context.waitTicks(20);
 
-			final ServerPlayer[] player2Ref = new ServerPlayer[1];
-			final EmbeddedChannel[] chan2Ref = new EmbeddedChannel[1];
-			final BlockPos[] mpPos = new BlockPos[3]; // [0]=nest1, [1]=nest2, [2]=board
-			final UUID[] crossDimCatUuid = new UUID[1];
+		UUID p2Uuid = UUID.nameUUIDFromBytes("OfflinePlayer:PlayerTwo".getBytes(StandardCharsets.UTF_8));
+		try (TestDedicatedServerContext dedicated = context.worldBuilder().createServer(serverProps)) {
+			TestDedicatedServerConnection conn1 = dedicated.connect();
+			TestProtocolPlayerClient tcp2 = null;
+			try {
+				context.waitTicks(20);
 
-			dedicated.runOnServer(server -> {
-				ServerPlayer p1 = server.getPlayerList().getPlayers().getFirst();
-				ServerLevel overworld = server.overworld();
-				BlockPos origin = p1.blockPosition();
-				BlockPos base = new BlockPos(origin.getX(), Math.max(overworld.getMinY() + 64, origin.getY()), origin.getZ());
+				final int[] serverPort = new int[1];
+				final net.minecraft.core.RegistryAccess[] regAccess = new net.minecraft.core.RegistryAccess[1];
+				final BlockPos[] baseRef = new BlockPos[1];
+				final BlockPos[] mpPos = new BlockPos[3]; // [0]=nest1, [1]=nest2, [2]=board
+				final UUID[] crossDimCatUuid = new UUID[1];
 
-				// Build clean platform at player's elevation
-				for (int dx = -6; dx <= 8; dx++) {
-					for (int dz = -6; dz <= 8; dz++) {
-						overworld.setBlock(base.offset(dx, -1, dz), Blocks.SMOOTH_QUARTZ.defaultBlockState(), 3);
-						for (int dy = 0; dy <= 4; dy++) {
-							overworld.setBlock(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+				dedicated.runOnServer(server -> {
+					serverPort[0] = server.getPort();
+					regAccess[0] = server.registryAccess();
+					ServerPlayer p1 = server.getPlayerList().getPlayers().getFirst();
+					server.getPlayerList().op(p1.nameAndId());
+					ServerLevel overworld = server.overworld();
+					BlockPos origin = p1.blockPosition();
+					BlockPos base = new BlockPos(origin.getX(), Math.max(overworld.getMinY() + 64, origin.getY()), origin.getZ());
+					baseRef[0] = base;
+
+					for (int dx = -6; dx <= 8; dx++) {
+						for (int dz = -6; dz <= 8; dz++) {
+							overworld.setBlock(base.offset(dx, -1, dz), Blocks.SMOOTH_QUARTZ.defaultBlockState(), 3);
+							for (int dy = 0; dy <= 4; dy++) {
+								overworld.setBlock(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
+							}
 						}
 					}
+					p1.setGameMode(GameType.CREATIVE);
+					p1.teleportTo(overworld, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0.0F, 0.0F, false);
+				});
+
+				// Connect REAL second independent TCP client ("PlayerTwo") over loopback 127.0.0.1:<port>!
+				tcp2 = TestProtocolPlayerClient.connect(context, serverPort[0], "PlayerTwo", p2Uuid, regAccess[0]);
+				context.waitTicks(12);
+
+				// Ensure PlayerTwo is non-OP Survival and positioned beside Player0
+				dedicated.runOnServer(server -> {
+					if (server.getPlayerList().getPlayers().size() < 2) {
+						throw new AssertionError("P6-B: Expected 2 live TCP players on DedicatedServer!");
+					}
+					ServerPlayer p2 = server.getPlayerList().getPlayer(p2Uuid);
+					if (p2 == null) {
+						throw new AssertionError("P6-B: PlayerTwo missing from DedicatedServer player list!");
+					}
+					server.getPlayerList().deop(p2.nameAndId());
+					p2.setGameMode(GameType.SURVIVAL);
+					BlockPos base = baseRef[0];
+					p2.teleportTo(server.overworld(), base.getX() + 2.5, base.getY(), base.getZ() + 0.5, Set.of(), 0.0F, 0.0F, false);
+				});
+				context.waitTicks(6);
+
+				// ================= A) R31-01: Server Config Write Permission (Non-OP Survival TCP vs OP TCP) =================
+				int chatsBefore = tcp2.chats().size();
+				tcp2.sendChatCommand("laowu config get");
+				context.waitTicks(6);
+				boolean p2ReadOk = false;
+				for (int i = chatsBefore; i < tcp2.chats().size(); i++) {
+					if (tcp2.chats().get(i).text().contains("Laowu Config:")) {
+						p2ReadOk = true;
+						break;
+					}
 				}
-				p1.setGameMode(GameType.CREATIVE);
-				p1.teleportTo(base.getX() + 0.5, base.getY(), base.getZ() + 0.5);
-
-				// Spawn REAL second networked ServerPlayer ("PlayerTwo") on the Dedicated Server
-				// using Mojang's canonical GameTestHelper in-memory EmbeddedChannel(conn) pattern!
-				Connection conn2 = new Connection(PacketFlow.SERVERBOUND);
-				EmbeddedChannel ch2 = new EmbeddedChannel(conn2);
-				GameProfile prof2 = new GameProfile(UUID.fromString("22222222-2222-4222-8222-222222222222"), "PlayerTwo");
-				ServerPlayer p2 = new ServerPlayer(server, overworld, prof2, ClientInformation.createDefault());
-				server.getPlayerList().placeNewPlayer(conn2, p2, CommonListenerCookie.createInitial(prof2, false));
-				p2.setGameMode(GameType.SURVIVAL);
-				p2.teleportTo(base.getX() + 2.5, base.getY(), base.getZ() + 0.5);
-				player2Ref[0] = p2;
-				chan2Ref[0] = ch2;
-
-				if (server.getPlayerList().getPlayers().size() < 2) {
-					throw new AssertionError("P6-B: Expected 2 live players on DedicatedServer!");
-				}
-
-				// 1) Same-tick simultaneous grab race on 1 cat -> strictly 1 winner!
-				Cat sharedCat = EntityTypes.CAT.create(overworld, EntitySpawnReason.COMMAND);
-				sharedCat.setPos(base.getX() + 1.5, base.getY(), base.getZ() + 1.5);
-				sharedCat.tame(p1);
-				overworld.addFreshEntity(sharedCat);
-
-				boolean grab1 = LaowuCarryHandler.tryGrabCat(p1, sharedCat);
-				boolean grab2 = LaowuCarryHandler.tryGrabCat(p2, sharedCat);
-				if (!(grab1 ^ grab2) || ((LaowuCatAccess) sharedCat).laowu$getCarrierId() != (grab1 ? p1.getId() : p2.getId())) {
-					throw new AssertionError("P6-B(grabRace): Simultaneous grab failed exclusivity! g1=" + grab1 + ", g2=" + grab2);
-				}
-				LaowuCarryHandler.putDownGently(grab1 ? p1 : p2, base.below());
-				sharedCat.discard();
-
-				// 2) Same-tick simultaneous dispatch race on 1 shared unbound fed nest + 3) Cross-player recall guard!
-				BlockPos nest1 = base.offset(0, 0, 3);
-				BlockPos nest2 = base.offset(2, 0, 3);
-				BlockPos boardPos = base.offset(1, 1, 5);
-				mpPos[0] = nest1;
-				mpPos[1] = nest2;
-				mpPos[2] = boardPos;
-
-				overworld.setBlock(nest1, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
-				overworld.setBlock(nest2, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
-				overworld.setBlock(boardPos, LaowuBlocksAndItems.DISPATCH_BOARD.defaultBlockState()
-					.setValue(DispatchBoardBlock.FACING, Direction.NORTH), 3);
-				CatNestBlockEntity n1 = (CatNestBlockEntity) overworld.getBlockEntity(nest1);
-				DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) overworld.getBlockEntity(boardPos);
-				n1.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.BREAD, 2));
-				board.bindNest(nest1);
-				board.bindNest(nest2);
-
-				Cat p1Cat = EntityTypes.CAT.create(overworld, EntitySpawnReason.COMMAND);
-				p1Cat.tame(p1);
-				p1Cat.setCustomName(Component.literal("P1并发猫"));
-				p1Cat.setPos(nest1.getX() + 0.5, nest1.getY(), nest1.getZ() - 0.8);
-				p1Cat.setOrderedToSit(true);
-				overworld.addFreshEntity(p1Cat);
-
-				Cat p2Cat = EntityTypes.CAT.create(overworld, EntitySpawnReason.COMMAND);
-				p2Cat.tame(p2);
-				p2Cat.setCustomName(Component.literal("P2并发猫"));
-				p2Cat.setPos(nest1.getX() + 0.5, nest1.getY(), nest1.getZ() + 0.8);
-				p2Cat.setOrderedToSit(true);
-				overworld.addFreshEntity(p2Cat);
-
-				boolean disp1 = n1.tryStartExpedition(p1, ExpeditionTerrain.LOWLAND, p1Cat.getUUID());
-				boolean disp2 = n1.tryStartExpedition(p2, ExpeditionTerrain.LOWLAND, p2Cat.getUUID());
-				if (!disp1 || disp2 || n1.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 1
-					|| !p1Cat.getUUID().equals(n1.getBoundCatUuid())) {
-					throw new AssertionError("P6-B(dispatchRace): Concurrent dispatch broke exclusivity! d1="
-						+ disp1 + ", d2=" + disp2 + ", food=" + n1.getItem(CatNestBlockEntity.SLOT_FOOD).getCount());
+				if (!p2ReadOk) {
+					throw new AssertionError("R31-01: Ordinary Survival player failed reading /laowu config get! chats=" + tcp2.chats());
 				}
 
-				// 3) PlayerTwo tries to cancel Player0's expedition (direct, remoteRecall, batchRecall) -> ALL REFUSED!
-				if (n1.recallEarly(p2) || board.remoteRecall(p2, nest1) || board.batchRecall(p2) != 0
-					|| !n1.isAwaitingDeparture()) {
-					throw new AssertionError("P6-B(recallGuard): PlayerTwo illegally recalled Player0's expedition!");
-				}
-				// Owner Player0 CAN cleanly recall their own expedition!
-				if (!board.remoteRecall(p1, nest1) || n1.isAwaitingDeparture()) {
-					throw new AssertionError("P6-B(recallGuard): Owner Player0 failed to recall own expedition!");
-				}
-				board.refreshAndSync(overworld);
+				// Non-OP PlayerTwo attempts write/reload/reset over real TCP -> ALL MUST BE REFUSED!
+				final String[] diskBefore = new String[1];
+				dedicated.runOnServer(server -> {
+					LaowuConfig.resetToDefaults();
+					try {
+						diskBefore[0] = Files.readString(LaowuConfig.defaultConfigPath(), StandardCharsets.UTF_8);
+					} catch (IOException e) {
+						throw new RuntimeException(e);
+					}
+				});
+				tcp2.sendChatCommand("laowu config set hissCooldownMultiplier 2.5");
+				tcp2.sendChatCommand("laowu config set showOwnerTagOnWorldBoard false");
+				tcp2.sendChatCommand("laowu config reload");
+				tcp2.sendChatCommand("laowu config reset");
+				context.waitTicks(8);
+				dedicated.runOnServer(server -> {
+					if (Math.abs(LaowuConfig.get().hissCooldownMultiplier() - 1.0F) > 0.001F
+						|| !LaowuConfig.get().showOwnerTagOnWorldBoard()) {
+						throw new AssertionError("R31-01: Non-OP player illegally modified server LaowuConfig! cur="
+							+ LaowuConfig.get().formatSummary());
+					}
+					try {
+						String diskAfter = Files.readString(LaowuConfig.defaultConfigPath(), StandardCharsets.UTF_8);
+						if (!diskAfter.equals(diskBefore[0])) {
+							throw new AssertionError("R31-01: Non-OP player mutated config/laowu.json on disk!");
+						}
+					} catch (IOException e) {
+						throw new RuntimeException(e);
+					}
+				});
 
-				// 4) Cross-dimension carry safety: Player0 grabs p1Cat in Overworld, teleports to Nether -> instant detach!
-				if (!LaowuCarryHandler.tryGrabCat(p1, p1Cat) || !p1Cat.isNoGravity()) {
-					throw new AssertionError("P6-B(crossDim): Failed grabbing p1Cat before dimension change");
-				}
-				crossDimCatUuid[0] = p1Cat.getUUID();
-				ServerLevel nether = server.getLevel(Level.NETHER);
-				if (nether == null) {
-					throw new AssertionError("P6-B(crossDim): Missing Nether dimension on DedicatedServer");
-				}
-				p1.teleportTo(nether, 0.5, 80.0, 0.5, Set.of(), 0.0F, 0.0F, false);
-			});
-			context.waitTicks(6);
+				// OP Player0 executes real /laowu config set over Player0's TCP connection -> MUST SUCCEED!
+				context.runOnClient(mc -> mc.getConnection().send(
+					new ServerboundChatCommandPacket("laowu config set hissCooldownMultiplier 1.5")));
+				context.waitTicks(6);
+				dedicated.runOnServer(server -> {
+					if (Math.abs(LaowuConfig.get().hissCooldownMultiplier() - 1.5F) > 0.001F) {
+						throw new AssertionError("R31-01: OP player failed updating server config via /laowu config set!");
+					}
+				});
+				context.runOnClient(mc -> mc.getConnection().send(new ServerboundChatCommandPacket("laowu config reset")));
+				context.waitTicks(6);
+				dedicated.runOnServer(server -> {
+					if (Math.abs(LaowuConfig.get().hissCooldownMultiplier() - 1.0F) > 0.001F) {
+						throw new AssertionError("R31-01: OP player failed /laowu config reset!");
+					}
+				});
 
-			dedicated.runOnServer(server -> {
-				ServerPlayer p1 = server.getPlayerList().getPlayers().getFirst();
-				ServerLevel overworld = server.overworld();
-				Entity e = overworld.getEntity(crossDimCatUuid[0]);
-				if (!(e instanceof Cat cat) || !cat.isAlive()
-					|| ((LaowuCatAccess) cat).laowu$isCarried() || cat.isNoGravity()) {
-					throw new AssertionError("P6-B(crossDim): Carried cat was not cleanly detached on dimension change! cat="
-						+ e + ", carried=" + (e instanceof Cat c && ((LaowuCatAccess) c).laowu$isCarried())
-						+ ", noGrav=" + (e != null && e.isNoGravity()));
+				// ================= B) R31-02: World Board Owner Tag Sync (Hot Toggle + Reconnect on BOTH Clients) =================
+				Boolean p1InitialSync = context.computeOnClient(mc ->
+					LaowuClientConfigSync.hasServerSync() && LaowuClientConfigSync.effectiveShowOwnerTagOnWorldBoard());
+				if (!Boolean.TRUE.equals(p1InitialSync)) {
+					throw new AssertionError("R31-02: Player0 did not receive initial ClientConfigSyncPayload(true) on join!");
 				}
-				// Teleport Player0 back right in front of the Dispatch Board in Overworld!
-				p1.teleportTo(overworld, mpPos[2].getX() + 0.5, mpPos[2].getY() - 1.0, mpPos[2].getZ() - 1.5, Set.of(), 0.0F, 0.0F, false);
-			});
-			context.waitTicks(12);
-
-			// 5) Real client opens DispatchBoardScreen over DedicatedServer while PlayerTwo breaks nest2!
-			context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
-				new BlockHitResult(Vec3.atCenterOf(mpPos[2]), Direction.NORTH, mpPos[2], false)));
-			context.waitForScreen(DispatchBoardScreen.class);
-			context.waitTicks(3);
-
-			dedicated.runOnServer(server -> {
-				ServerLevel overworld = server.overworld();
-				overworld.destroyBlock(mpPos[1], false, player2Ref[0]);
-			});
-			context.waitTicks(26);
-
-			context.runOnClient(mc -> {
-				DispatchBoardMenu bm = (DispatchBoardMenu) mc.player.containerMenu;
-				List<BoardNestEntry> entries = bm.syncData().entries();
-				if (entries.size() != 2 || entries.get(1).statusCode() != BoardNestEntry.STATUS_MISSING) {
-					throw new AssertionError("P6-B(liveBreak): Open DispatchBoardScreen did not smoothly update broken nest to STATUS_MISSING! entries=" + entries);
+				if (tcp2.configSyncs().isEmpty() || !tcp2.configSyncs().getLast().showOwnerTagOnWorldBoard()) {
+					throw new AssertionError("R31-02: PlayerTwo did not receive initial ClientConfigSyncPayload(true) on join! syncs="
+						+ tcp2.configSyncs());
 				}
-				mc.player.closeContainer();
-			});
-			context.waitTicks(3);
+				int p1SyncCountBefore = context.computeOnClient(mc -> LaowuClientConfigSync.receivedSyncCount());
+				int p2SyncCountBefore = tcp2.configSyncs().size();
 
-			// Cleanly disconnect PlayerTwo before shutting down DedicatedServer
-			dedicated.runOnServer(server -> {
-				if (player2Ref[0] != null && player2Ref[0].connection != null) {
-					player2Ref[0].connection.disconnect(Component.literal("Test complete"));
+				// Verify world-board renderer formats [Playe] tag when enabled
+				BoardNestEntry otherOwnerEntry = new BoardNestEntry(
+					baseRef[0], "他人猫", "laowu.temperament.mid", BoardNestEntry.STATUS_IDLE,
+					ExpeditionTerrain.LOWLAND.id(), 0, 0, 0, 0, 0, false,
+					20.0F, 20.0F, true, "", false, 0, "", true, "PlayerTwo", 0, 0, 1);
+				String labelWhenOn = context.computeOnClient(mc -> DispatchBoardRenderer.formatWorldRowName(
+					mc.font, otherOwnerEntry, 2, mc.player.getName().getString(),
+					LaowuClientConfigSync.effectiveShowOwnerTagOnWorldBoard(), 80));
+				if (!labelWhenOn.contains("[Playe]")) {
+					throw new AssertionError("R31-02: Expected world board row to show [Playe] when enabled, got: " + labelWhenOn);
 				}
-				if (chan2Ref[0] != null) {
-					chan2Ref[0].finishAndReleaseAll();
+
+				// Server hot-toggles showOwnerTagOnWorldBoard = false -> BOTH clients immediately receive S2C sync!
+				context.runOnClient(mc -> mc.getConnection().send(
+					new ServerboundChatCommandPacket("laowu config set showOwnerTagOnWorldBoard false")));
+				context.waitTicks(8);
+
+				Boolean p1HotSyncedFalse = context.computeOnClient(mc ->
+					LaowuClientConfigSync.receivedSyncCount() > p1SyncCountBefore
+						&& !LaowuClientConfigSync.effectiveShowOwnerTagOnWorldBoard());
+				if (!Boolean.TRUE.equals(p1HotSyncedFalse)) {
+					throw new AssertionError("R31-02(hotToggle): Player0 failed receiving ClientConfigSyncPayload(false)!");
 				}
-			});
-			context.waitTicks(4);
+				if (tcp2.configSyncs().size() <= p2SyncCountBefore || tcp2.configSyncs().getLast().showOwnerTagOnWorldBoard()) {
+					throw new AssertionError("R31-02(hotToggle): PlayerTwo failed receiving ClientConfigSyncPayload(false)! syncs="
+						+ tcp2.configSyncs());
+				}
+				String labelWhenOff = context.computeOnClient(mc -> DispatchBoardRenderer.formatWorldRowName(
+					mc.font, otherOwnerEntry, 2, mc.player.getName().getString(),
+					LaowuClientConfigSync.effectiveShowOwnerTagOnWorldBoard(), 80));
+				if (labelWhenOff.contains("[Playe]")) {
+					throw new AssertionError("R31-02(hotToggle): World board row still rendered [Playe] after server disabled it! got=" + labelWhenOff);
+				}
+
+				// Reconnect BOTH independent clients while server has showOwnerTagOnWorldBoard=false!
+				tcp2.close();
+				context.waitTicks(6);
+				tcp2 = TestProtocolPlayerClient.connect(context, serverPort[0], "PlayerTwo", p2Uuid, regAccess[0]);
+				context.waitTicks(10);
+				if (tcp2.configSyncs().isEmpty() || tcp2.configSyncs().getLast().showOwnerTagOnWorldBoard()) {
+					throw new AssertionError("R31-02(reconnect-p2): Reconnected PlayerTwo did not receive false! syncs=" + tcp2.configSyncs());
+				}
+
+				conn1.close();
+				context.waitTicks(8);
+				Boolean p1ClearedOnDisconnect = context.computeOnClient(mc -> !LaowuClientConfigSync.hasServerSync());
+				if (!Boolean.TRUE.equals(p1ClearedOnDisconnect)) {
+					throw new AssertionError("R31-02(disconnect-p1): Client config sync flag was not cleared on disconnect!");
+				}
+				conn1 = dedicated.connect();
+				context.waitTicks(16);
+				Boolean p1ReconnectedFalse = context.computeOnClient(mc ->
+					LaowuClientConfigSync.hasServerSync() && !LaowuClientConfigSync.effectiveShowOwnerTagOnWorldBoard());
+				if (!Boolean.TRUE.equals(p1ReconnectedFalse)) {
+					throw new AssertionError("R31-02(reconnect-p1): Reconnected Player0 did not receive server false state!");
+				}
+
+				// Restore showOwnerTagOnWorldBoard=true and verify live sync back to true on both clients!
+				context.runOnClient(mc -> mc.getConnection().send(
+					new ServerboundChatCommandPacket("laowu config set showOwnerTagOnWorldBoard true")));
+				context.waitTicks(8);
+				Boolean p1RestoredTrue = context.computeOnClient(mc -> LaowuClientConfigSync.effectiveShowOwnerTagOnWorldBoard());
+				if (!Boolean.TRUE.equals(p1RestoredTrue) || !tcp2.configSyncs().getLast().showOwnerTagOnWorldBoard()) {
+					throw new AssertionError("R31-02(restore): Failed syncing showOwnerTagOnWorldBoard back to true!");
+				}
+
+				// ================= C) Preserved Server-Side Deterministic Logic Regression + World Setup =================
+				final int[] sharedCatIdRef = new int[1];
+				final UUID[] sharedCatUuidRef = new UUID[1];
+				final UUID[] p1CatUuidRef = new UUID[1];
+				final UUID[] p2CatUuidRef = new UUID[1];
+				final int[] p1EntityIdRef = new int[1];
+				final int[] p2EntityIdRef = new int[1];
+
+				dedicated.runOnServer(server -> {
+					ServerLevel overworld = server.overworld();
+					ServerPlayer p1 = server.getPlayerList().getPlayers().stream()
+						.filter(p -> !p.getUUID().equals(p2Uuid)).findFirst().orElseThrow();
+					ServerPlayer p2 = server.getPlayerList().getPlayer(p2Uuid);
+					BlockPos base = baseRef[0];
+					p1.setGameMode(GameType.CREATIVE);
+					p2.setGameMode(GameType.CREATIVE); // non-OP Creative for deterministic real-packet block break later
+					server.getPlayerList().deop(p2.nameAndId());
+					p1.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+					p2.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+					p1.teleportTo(overworld, base.getX() + 0.5, base.getY(), base.getZ() + 0.5, Set.of(), 0.0F, 0.0F, false);
+					p2.teleportTo(overworld, base.getX() + 2.5, base.getY(), base.getZ() + 0.5, Set.of(), 0.0F, 0.0F, false);
+					p1EntityIdRef[0] = p1.getId();
+					p2EntityIdRef[0] = p2.getId();
+
+					// Preserved direct server-side grab exclusivity check
+					Cat logicCat = EntityTypes.CAT.create(overworld, EntitySpawnReason.COMMAND);
+					logicCat.setPos(base.getX() + 1.5, base.getY(), base.getZ() + 0.5);
+					logicCat.tame(p1);
+					overworld.addFreshEntity(logicCat);
+					boolean g1 = LaowuCarryHandler.tryGrabCat(p1, logicCat);
+					boolean g2 = LaowuCarryHandler.tryGrabCat(p2, logicCat);
+					if (!(g1 ^ g2)) {
+						throw new AssertionError("P6-B(serverLogicGrab): Expected single winner! g1=" + g1 + ", g2=" + g2);
+					}
+					LaowuCarryHandler.putDownGently(g1 ? p1 : p2, base.below());
+					logicCat.discard();
+
+					// Spawn shared cat between Player0 & PlayerTwo for REAL two-TCP-stream simultaneous grab race!
+					Cat netCat = EntityTypes.CAT.create(overworld, EntitySpawnReason.COMMAND);
+					netCat.setPos(base.getX() + 1.5, base.getY(), base.getZ() + 1.0);
+					netCat.tame(p1);
+					netCat.setOrderedToSit(true);
+					overworld.addFreshEntity(netCat);
+					sharedCatIdRef[0] = netCat.getId();
+					sharedCatUuidRef[0] = netCat.getUUID();
+
+					// Place nest1 (2 bread), nest2, boardPos within reach of BOTH players
+					BlockPos nest1 = base.offset(0, 0, 3);
+					BlockPos nest2 = base.offset(2, 0, 3);
+					BlockPos boardPos = base.offset(1, 1, 4);
+					mpPos[0] = nest1;
+					mpPos[1] = nest2;
+					mpPos[2] = boardPos;
+
+					overworld.setBlock(nest1, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+					overworld.setBlock(nest2, LaowuBlocksAndItems.CAT_NEST.defaultBlockState(), 3);
+					overworld.setBlock(boardPos, LaowuBlocksAndItems.DISPATCH_BOARD.defaultBlockState()
+						.setValue(DispatchBoardBlock.FACING, Direction.NORTH), 3);
+					CatNestBlockEntity n1 = (CatNestBlockEntity) overworld.getBlockEntity(nest1);
+					DispatchBoardBlockEntity board = (DispatchBoardBlockEntity) overworld.getBlockEntity(boardPos);
+					n1.setItem(CatNestBlockEntity.SLOT_FOOD, new ItemStack(Items.BREAD, 2));
+					board.bindNest(nest1);
+					board.bindNest(nest2);
+					board.refreshAndSync(overworld);
+
+					Cat p1Cat = EntityTypes.CAT.create(overworld, EntitySpawnReason.COMMAND);
+					p1Cat.tame(p1);
+					p1Cat.setCustomName(Component.literal("P1并发猫"));
+					p1Cat.setPos(nest1.getX() + 0.5, nest1.getY(), nest1.getZ() - 0.8);
+					p1Cat.setOrderedToSit(true);
+					overworld.addFreshEntity(p1Cat);
+					p1CatUuidRef[0] = p1Cat.getUUID();
+
+					Cat p2Cat = EntityTypes.CAT.create(overworld, EntitySpawnReason.COMMAND);
+					p2Cat.tame(p2);
+					p2Cat.setCustomName(Component.literal("P2并发猫"));
+					p2Cat.setPos(nest1.getX() + 0.5, nest1.getY(), nest1.getZ() + 0.8);
+					p2Cat.setOrderedToSit(true);
+					overworld.addFreshEntity(p2Cat);
+					p2CatUuidRef[0] = p2Cat.getUUID();
+				});
+				context.waitTicks(6); // Allow both TCP clients to accept teleport positions!
+
+				// ================= D1) Two Independent TCP Input Streams: Simultaneous Grab Race =================
+				final TestProtocolPlayerClient tcp2Final = tcp2;
+				context.runOnClient(mc -> mc.getConnection().send(
+					new ServerboundInteractPacket(sharedCatIdRef[0], InteractionHand.MAIN_HAND, Vec3.ZERO, true)));
+				tcp2Final.sendSneakInteractEntity(sharedCatIdRef[0]);
+				context.waitTicks(8);
+
+				dedicated.runOnServer(server -> {
+					ServerLevel overworld = server.overworld();
+					List<Cat> matching = overworld.getEntitiesOfClass(Cat.class, new AABB(baseRef[0]).inflate(12.0),
+						c -> c.getUUID().equals(sharedCatUuidRef[0]));
+					if (matching.size() != 1) {
+						throw new AssertionError("P6-B(tcpGrabRace): Expected exactly 1 unique cat, found " + matching.size());
+					}
+					Cat cat = matching.getFirst();
+					int cid = ((LaowuCatAccess) cat).laowu$getCarrierId();
+					boolean p1Won = (cid == p1EntityIdRef[0]);
+					boolean p2Won = (cid == p2EntityIdRef[0]);
+					if (!(p1Won ^ p2Won)) {
+						throw new AssertionError("P6-B(tcpGrabRace): Two-TCP grab race failed single-winner exclusivity! carrierId="
+							+ cid + ", p1=" + p1EntityIdRef[0] + ", p2=" + p2EntityIdRef[0]);
+					}
+					ServerPlayer winner = server.getPlayerList().getPlayers().stream()
+						.filter(p -> p.getId() == cid).findFirst().orElseThrow();
+					LaowuCarryHandler.putDownGently(winner, baseRef[0].below());
+					cat.discard();
+				});
+				context.waitTicks(4);
+
+				// ================= D2) Two Independent TCP Input Streams: Simultaneous Dispatch Race =================
+				int p2BoardSyncBefore = tcp2Final.boardSyncs().size();
+				LaowuNetworking.BoardActionPayload p1DispPayload = new LaowuNetworking.BoardActionPayload(
+					mpPos[2], mpPos[0], LaowuNetworking.BOARD_REMOTE_DISPATCH,
+					ExpeditionTerrain.LOWLAND.id(), p1CatUuidRef[0].toString());
+				LaowuNetworking.BoardActionPayload p2DispPayload = new LaowuNetworking.BoardActionPayload(
+					mpPos[2], mpPos[0], LaowuNetworking.BOARD_REMOTE_DISPATCH,
+					ExpeditionTerrain.LOWLAND.id(), p2CatUuidRef[0].toString());
+				context.runOnClient(mc -> ClientPlayNetworking.send(p1DispPayload));
+				tcp2Final.sendBoardAction(p2DispPayload);
+				context.waitTicks(10);
+
+				final boolean[] p1WonDispatch = new boolean[1];
+				dedicated.runOnServer(server -> {
+					ServerLevel overworld = server.overworld();
+					CatNestBlockEntity n1 = (CatNestBlockEntity) overworld.getBlockEntity(mpPos[0]);
+					int foodLeft = n1.getItem(CatNestBlockEntity.SLOT_FOOD).getCount();
+					UUID bound = n1.getBoundCatUuid();
+					boolean won1 = p1CatUuidRef[0].equals(bound);
+					boolean won2 = p2CatUuidRef[0].equals(bound);
+					if (!n1.isAwaitingDeparture() || foodLeft != 1 || !(won1 ^ won2)) {
+						throw new AssertionError("P6-B(tcpDispatchRace): Expected 1 winner & 1 bread left! awaiting="
+							+ n1.isAwaitingDeparture() + ", food=" + foodLeft + ", bound=" + bound);
+					}
+					p1WonDispatch[0] = won1;
+				});
+				// Verify BOTH TCP clients received synced board state!
+				if (tcp2Final.boardSyncs().size() <= p2BoardSyncBefore) {
+					throw new AssertionError("P6-B(tcpDispatchRace): PlayerTwo did not receive BoardSyncPayload after race!");
+				}
+				BoardNestEntry p2SeenNest1 = tcp2Final.boardSyncs().getLast().data().entries().get(0);
+				if (p2SeenNest1.statusCode() != BoardNestEntry.STATUS_DEPARTING) {
+					throw new AssertionError("P6-B(tcpDispatchRace): PlayerTwo board sync did not reflect STATUS_DEPARTING! entry=" + p2SeenNest1);
+				}
+
+				// ================= D3) Two Independent TCP Input Streams: Cross-Player Recall Guard =================
+				LaowuNetworking.NestActionPayload nestRecall = new LaowuNetworking.NestActionPayload(
+					mpPos[0], LaowuNetworking.ACTION_RECALL, 0);
+				LaowuNetworking.BoardActionPayload remoteRecall = new LaowuNetworking.BoardActionPayload(
+					mpPos[2], mpPos[0], LaowuNetworking.BOARD_REMOTE_RECALL, 0);
+				LaowuNetworking.BoardActionPayload batchRecall = new LaowuNetworking.BoardActionPayload(
+					mpPos[2], BlockPos.ZERO, LaowuNetworking.BOARD_BATCH_RECALL, 0);
+
+				if (p1WonDispatch[0]) {
+					// Loser is PlayerTwo -> sends ALL 3 recall packets over TCP -> ALL MUST BE REFUSED!
+					tcp2Final.sendNestAction(nestRecall);
+					tcp2Final.sendBoardAction(remoteRecall);
+					tcp2Final.sendBoardAction(batchRecall);
+				} else {
+					// Loser is Player0 -> sends ALL 3 recall packets over TCP -> ALL MUST BE REFUSED!
+					context.runOnClient(mc -> {
+						ClientPlayNetworking.send(nestRecall);
+						ClientPlayNetworking.send(remoteRecall);
+						ClientPlayNetworking.send(batchRecall);
+					});
+				}
+				context.waitTicks(8);
+				dedicated.runOnServer(server -> {
+					CatNestBlockEntity n1 = (CatNestBlockEntity) server.overworld().getBlockEntity(mpPos[0]);
+					if (!n1.isAwaitingDeparture()) {
+						throw new AssertionError("P6-B(tcpRecallGuard): Non-owner illegally recalled active expedition over TCP!");
+					}
+				});
+
+				// Now the actual owner sends real remoteRecall over their TCP connection -> MUST SUCCEED & refund food!
+				if (p1WonDispatch[0]) {
+					context.runOnClient(mc -> ClientPlayNetworking.send(remoteRecall));
+				} else {
+					tcp2Final.sendBoardAction(remoteRecall);
+				}
+				context.waitTicks(8);
+				dedicated.runOnServer(server -> {
+					CatNestBlockEntity n1 = (CatNestBlockEntity) server.overworld().getBlockEntity(mpPos[0]);
+					if (n1.isAwaitingDeparture() || n1.getItem(CatNestBlockEntity.SLOT_FOOD).getCount() != 2) {
+						throw new AssertionError("P6-B(tcpRecallOwner): Owner failed recalling own expedition or refunding food!");
+					}
+				});
+
+				// ================= D4) Live Board Open on BOTH TCP Clients + Real TCP Nest Break & Unbind Sync =================
+				dedicated.runOnServer(server -> {
+					ServerPlayer p1 = server.getPlayerList().getPlayers().stream()
+						.filter(p -> !p.getUUID().equals(p2Uuid)).findFirst().orElseThrow();
+					ServerPlayer p2 = server.getPlayerList().getPlayer(p2Uuid);
+					ServerLevel overworld = server.overworld();
+					p1.teleportTo(overworld, mpPos[2].getX() + 0.5, mpPos[2].getY() - 1.0, mpPos[2].getZ() - 1.5, Set.of(), 0.0F, 0.0F, false);
+					p2.teleportTo(overworld, mpPos[1].getX() + 0.5, mpPos[1].getY(), mpPos[1].getZ() - 1.2, Set.of(), 0.0F, 0.0F, false);
+				});
+				context.waitTicks(8);
+
+				// BOTH clients open the Dispatch Board via real interaction packets!
+				context.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+					new BlockHitResult(Vec3.atCenterOf(mpPos[2]), Direction.NORTH, mpPos[2], false)));
+				context.waitForScreen(DispatchBoardScreen.class);
+				tcp2Final.sendUseBlock(mpPos[2], Direction.NORTH);
+				context.waitTicks(6);
+				if (tcp2Final.lastOpenContainerId() < 0) {
+					throw new AssertionError("P6-B(tcpLiveBreak): PlayerTwo failed opening DispatchBoard via real UseItemOnPacket!");
+				}
+
+				int p2SyncBeforeBreak = tcp2Final.boardSyncs().size();
+				// PlayerTwo breaks nest2 via REAL TCP ServerboundPlayerActionPacket(START_DESTROY_BLOCK)!
+				tcp2Final.sendStartDestroyBlock(mpPos[1], Direction.UP);
+				context.waitTicks(26);
+
+				dedicated.runOnServer(server -> {
+					if (!server.overworld().getBlockState(mpPos[1]).isAir()) {
+						throw new AssertionError("P6-B(tcpLiveBreak): PlayerTwo real START_DESTROY_BLOCK packet did not break nest2!");
+					}
+				});
+				context.runOnClient(mc -> {
+					DispatchBoardMenu bm = (DispatchBoardMenu) mc.player.containerMenu;
+					List<BoardNestEntry> entries = bm.syncData().entries();
+					if (entries.size() != 2 || entries.get(1).statusCode() != BoardNestEntry.STATUS_MISSING) {
+						throw new AssertionError("P6-B(tcpLiveBreak-p1): Player0 open screen missed STATUS_MISSING! entries=" + entries);
+					}
+				});
+				if (tcp2Final.boardSyncs().size() <= p2SyncBeforeBreak
+					|| tcp2Final.boardSyncs().getLast().data().entries().get(1).statusCode() != BoardNestEntry.STATUS_MISSING) {
+					throw new AssertionError("P6-B(tcpLiveBreak-p2): PlayerTwo open board did not receive STATUS_MISSING sync! syncs="
+						+ tcp2Final.boardSyncs().getLast().data().entries());
+				}
+
+				// PlayerTwo unbinds the broken nest2 via real TCP BOARD_UNBIND_NEST -> BOTH open clients shrink 2 -> 1!
+				int p2SyncBeforeUnbind = tcp2Final.boardSyncs().size();
+				tcp2Final.sendBoardAction(new LaowuNetworking.BoardActionPayload(
+					mpPos[2], mpPos[1], LaowuNetworking.BOARD_UNBIND_NEST, 0));
+				context.waitTicks(10);
+				context.runOnClient(mc -> {
+					DispatchBoardMenu bm = (DispatchBoardMenu) mc.player.containerMenu;
+					if (bm.syncData().entries().size() != 1) {
+						throw new AssertionError("P6-B(tcpUnbind-p1): Player0 open board did not shrink to 1 nest! entries=" + bm.syncData().entries());
+					}
+					mc.player.closeContainer();
+				});
+				if (tcp2Final.boardSyncs().size() <= p2SyncBeforeUnbind
+					|| tcp2Final.boardSyncs().getLast().data().entries().size() != 1) {
+					throw new AssertionError("P6-B(tcpUnbind-p2): PlayerTwo did not receive 1-nest sync after unbind!");
+				}
+				tcp2Final.sendCloseContainer();
+				context.waitTicks(4);
+
+				// ================= D5) Cross-Dimension Carry Safety over Real Network (Overworld -> Nether) =================
+				dedicated.runOnServer(server -> {
+					ServerLevel overworld = server.overworld();
+					ServerPlayer p1 = server.getPlayerList().getPlayers().stream()
+						.filter(p -> !p.getUUID().equals(p2Uuid)).findFirst().orElseThrow();
+					Cat p1Cat = (Cat) overworld.getEntity(p1CatUuidRef[0]);
+					if (p1Cat == null || !LaowuCarryHandler.tryGrabCat(p1, p1Cat) || !p1Cat.isNoGravity()) {
+						throw new AssertionError("P6-B(crossDim): Failed grabbing p1Cat before Overworld->Nether teleport!");
+					}
+					crossDimCatUuid[0] = p1Cat.getUUID();
+					ServerLevel nether = server.getLevel(Level.NETHER);
+					if (nether == null) {
+						throw new AssertionError("P6-B(crossDim): Missing Nether dimension on DedicatedServer");
+					}
+					p1.teleportTo(nether, 0.5, 80.0, 0.5, Set.of(), 0.0F, 0.0F, false);
+				});
+				context.waitTicks(8);
+				dedicated.runOnServer(server -> {
+					Entity e = server.overworld().getEntity(crossDimCatUuid[0]);
+					if (!(e instanceof Cat cat) || !cat.isAlive()
+						|| ((LaowuCatAccess) cat).laowu$isCarried() || cat.isNoGravity()) {
+						throw new AssertionError("P6-B(crossDim): Carried cat was not cleanly detached on dimension change! cat="
+							+ e + ", carried=" + (e instanceof Cat c && ((LaowuCatAccess) c).laowu$isCarried())
+							+ ", noGrav=" + (e != null && e.isNoGravity()));
+					}
+				});
+			} finally {
+				if (tcp2 != null) {
+					tcp2.close();
+				}
+				if (conn1 != null) {
+					conn1.close();
+				}
+			}
 		}
 	}
 }

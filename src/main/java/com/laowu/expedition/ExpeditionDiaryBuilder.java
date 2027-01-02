@@ -5,14 +5,20 @@ import com.laowu.cat.LaowuCatNames;
 import com.laowu.cat.LaowuTemperament;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.network.Filterable;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.component.WrittenBookContent;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Crafts a readable, fully internationalized {@code laowu:expedition_diary} item populated with
@@ -43,6 +49,23 @@ public final class ExpeditionDiaryBuilder {
 		int duelLosses,
 		String lastRivalName
 	) {
+		return createDiary(
+			catName, laowuValue, terrain,
+			resolveFoodComponent(null, null, foodDisplayName),
+			outcome, duelWins, duelLosses, lastRivalName
+		);
+	}
+
+	public static ItemStack createDiary(
+		String catName,
+		int laowuValue,
+		ExpeditionTerrain terrain,
+		Component foodComponent,
+		ExpeditionLootGenerator.ExpeditionOutcome outcome,
+		int duelWins,
+		int duelLosses,
+		String lastRivalName
+	) {
 		ItemStack stack = new ItemStack(LaowuBlocksAndItems.EXPEDITION_DIARY);
 		Component catDisplayComp = LaowuCatNames.renderComponent(catName);
 		String safeName = LaowuCatNames.resolveDisplayString(catName);
@@ -59,7 +82,7 @@ public final class ExpeditionDiaryBuilder {
 			lootLines.add(Component.empty().append("• ").append(drop.getHoverName()).append(" ×" + drop.getCount()));
 		}
 		List<Component> rawPages = buildPages(
-			catName, laowuValue, terrain, foodDisplayName,
+			catName, laowuValue, terrain, foodComponent,
 			outcome.diaryEvents(), lootLines, outcome.foundConvertTableCurio(),
 			duelWins, duelLosses, lastRivalName
 		);
@@ -87,7 +110,36 @@ public final class ExpeditionDiaryBuilder {
 		return stack;
 	}
 
-	/** Pure component builder for the two localized diary pages (shared with unit tests). */
+	/**
+	 * Resolves the ration display component so standard/mod foods dynamically follow the reader's
+	 * active client language (e.g. {@code item.minecraft.bread} -> "面包" / "Bread"), while preserving
+	 * player anvil custom names and legacy literal strings from older saved worlds!
+	 */
+	public static Component resolveFoodComponent(
+		@Nullable String foodItemId,
+		@Nullable String customName,
+		@Nullable String legacyDisplay
+	) {
+		if (customName != null && !customName.isBlank()) {
+			return Component.literal(customName);
+		}
+		if (foodItemId != null && !foodItemId.isBlank()) {
+			Identifier id = Identifier.tryParse(foodItemId);
+			if (id != null) {
+				Optional<Item> opt = BuiltInRegistries.ITEM.getOptional(id);
+				if (opt.isPresent() && opt.get() != Items.AIR) {
+					return Component.translatable(opt.get().getDescriptionId());
+				}
+				return Component.translatable("item." + id.getNamespace() + "." + id.getPath());
+			}
+		}
+		if (legacyDisplay != null && !legacyDisplay.isBlank()) {
+			return Component.literal(legacyDisplay);
+		}
+		return Component.translatable("laowu.diary.default_food");
+	}
+
+	/** Pure component builder for the two localized diary pages (legacy string overload). */
 	public static List<Component> buildPages(
 		String catName,
 		int laowuValue,
@@ -100,11 +152,32 @@ public final class ExpeditionDiaryBuilder {
 		int duelLosses,
 		String lastRivalName
 	) {
+		return buildPages(
+			catName, laowuValue, terrain,
+			resolveFoodComponent(null, null, foodDisplayName),
+			diaryEvents, lootLines, foundConvertTableCurio,
+			duelWins, duelLosses, lastRivalName
+		);
+	}
+
+	/** Pure component builder for the two localized diary pages (shared with unit tests). */
+	public static List<Component> buildPages(
+		String catName,
+		int laowuValue,
+		ExpeditionTerrain terrain,
+		Component foodComponent,
+		List<String> diaryEvents,
+		List<Component> lootLines,
+		boolean foundConvertTableCurio,
+		int duelWins,
+		int duelLosses,
+		String lastRivalName
+	) {
 		Component catDisplayComp = LaowuCatNames.renderComponent(catName);
 		LaowuTemperament.Tier tier = LaowuTemperament.tier(laowuValue);
-		Component foodComp = (foodDisplayName == null || foodDisplayName.isBlank())
+		Component foodComp = foodComponent == null
 			? Component.translatable("laowu.diary.default_food")
-			: Component.literal(foodDisplayName);
+			: foodComponent;
 
 		MutableComponent page1 = Component.empty()
 			.append(Component.translatable("laowu.diary.page1.header")).append("\n")

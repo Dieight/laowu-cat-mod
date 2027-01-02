@@ -15,6 +15,7 @@ import com.laowu.nest.CatNestMenu;
 import com.laowu.network.LaowuNetworking;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.LivingEntityRenderLayerRegistrationCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.ModelLayerRegistry;
@@ -83,6 +84,11 @@ public final class LaowuClientMod implements ClientModInitializer {
 		ClientPlayNetworking.registerGlobalReceiver(LaowuNetworking.ThrowSwingPayload.TYPE, (payload, context) -> {
 			context.client().execute(() -> PlayerCarryRenderData.triggerThrowSwing(payload.playerEntityId()));
 		});
+		ClientPlayNetworking.registerGlobalReceiver(LaowuNetworking.ClientConfigSyncPayload.TYPE, (payload, context) -> {
+			context.client().execute(() -> LaowuClientConfigSync.applyServerSync(payload.showOwnerTagOnWorldBoard()));
+		});
+		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) ->
+			LaowuClientConfigSync.resetOnDisconnect());
 
 		// Empty-hand right-click in open air while carrying a cat -> toss forward (or sneak to put down gently)!
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {

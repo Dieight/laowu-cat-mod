@@ -8,24 +8,30 @@ import com.laowu.expedition.ExpeditionLootGenerator;
 import com.laowu.expedition.ExpeditionTerrain;
 import com.laowu.expedition.FoodBonusRegistry;
 import com.laowu.expedition.FoodEffect;
+import com.laowu.nest.CatNestBlockEntity;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 import net.minecraft.SharedConstants;
+import net.minecraft.commands.CommandPermissionLevels;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.PlainTextContents.LiteralContents;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.packs.PackResources;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.server.permissions.LevelBasedPermissionSet;
+import net.minecraft.server.permissions.PermissionSet;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.WrittenBookContent;
@@ -205,6 +211,70 @@ class LaowuConfigTest {
 		Component piped = ExpeditionDiaryBuilder.renderEventComponent("laowu.diary.event.gentle_xm|laowu.terrain.highland");
 		assertTrue(piped.getContents() instanceof TranslatableContents tc && "laowu.diary.event.gentle_xm".equals(tc.getKey()));
 		assertEquals("Custom raw note", ExpeditionDiaryBuilder.renderEventComponent("Custom raw note").getString());
+	}
+
+	@Test
+	void configWritePermissionRequiresGamemasterOrHigher() {
+		assertFalse(CommandPermissionLevels.LEVEL_GAMEMASTERS.check(PermissionSet.NO_PERMISSIONS));
+		assertFalse(CommandPermissionLevels.LEVEL_GAMEMASTERS.check(LevelBasedPermissionSet.ALL));
+		assertFalse(CommandPermissionLevels.LEVEL_GAMEMASTERS.check(LevelBasedPermissionSet.MODERATOR));
+		assertTrue(CommandPermissionLevels.LEVEL_GAMEMASTERS.check(LevelBasedPermissionSet.GAMEMASTER));
+		assertTrue(CommandPermissionLevels.LEVEL_GAMEMASTERS.check(LevelBasedPermissionSet.ADMIN));
+		assertTrue(CommandPermissionLevels.LEVEL_GAMEMASTERS.check(LevelBasedPermissionSet.OWNER));
+		assertFalse(LaowuCommands.hasConfigWritePermission(null));
+	}
+
+	@Test
+	void diaryFoodComponentPreservesTranslatableItemKeyAndCustomOrLegacyFallbacks() {
+		// 1) Plain vanilla item ID -> TranslatableContents("item.minecraft.bread") so reader locale switches dynamically!
+		Component breadComp = ExpeditionDiaryBuilder.resolveFoodComponent("minecraft:bread", "", "Bread");
+		assertTrue(breadComp.getContents() instanceof TranslatableContents tc && "item.minecraft.bread".equals(tc.getKey()),
+			"Expected translatable key item.minecraft.bread, got: " + breadComp);
+
+		// 2) Mod item ID -> TranslatableContents("item.laowu.catnip_treat")
+		Component catnipComp = ExpeditionDiaryBuilder.resolveFoodComponent("laowu:catnip_treat", "", "Catnip");
+		assertTrue(catnipComp.getContents() instanceof TranslatableContents tc && "item.laowu.catnip_treat".equals(tc.getKey()));
+
+		// 3) Anvil custom name -> LiteralContents preserved verbatim across locales
+		Component customComp = ExpeditionDiaryBuilder.resolveFoodComponent("minecraft:bread", "老吴私房包", "老吴私房包");
+		assertTrue(customComp.getContents() instanceof LiteralContents lc && "老吴私房包".equals(lc.text()));
+
+		// 4) Legacy saved expedition string without item ID -> LiteralContents preserved cleanly
+		Component legacyComp = ExpeditionDiaryBuilder.resolveFoodComponent("", "", "Legacy Cod");
+		assertTrue(legacyComp.getContents() instanceof LiteralContents lc && "Legacy Cod".equals(lc.text()));
+
+		// 5) Embedded inside Page 1 -> page 1 carries item.minecraft.bread translatable node
+		List<Component> pages = ExpeditionDiaryBuilder.buildPages(
+			"laowu.coat_name.red", 55, ExpeditionTerrain.LOWLAND, breadComp,
+			List.of("laowu.diary.event.food_bread"), List.of(), false, 0, 0, ""
+		);
+		assertTrue(containsTranslationKey(pages.get(0), "item.minecraft.bread"),
+			"Expected diary page 1 to retain translatable food key item.minecraft.bread!");
+	}
+
+	@Test
+	void comparatorPartialFillCoversAllLevels2Through14AndKeeps15AtFullOrOverflow() {
+		assertEquals(0, CatNestBlockEntity.computeComparatorOutput(0, 0.0F, false, false));
+		assertEquals(1, CatNestBlockEntity.computeComparatorOutput(0, 0.0F, false, true));
+		assertEquals(2, CatNestBlockEntity.computeComparatorOutput(1, 1.0F / 64.0F, false, false));
+		assertEquals(14, CatNestBlockEntity.computeComparatorOutput(8, 8.0F, false, false),
+			"8 full stacks out of 9 must produce comparator level 14!");
+		assertEquals(15, CatNestBlockEntity.computeComparatorOutput(9, 9.0F / 64.0F, false, false),
+			"All 9 slots occupied must produce comparator level 15!");
+		assertEquals(15, CatNestBlockEntity.computeComparatorOutput(0, 0.0F, true, false),
+			"PendingLoot overflow must produce comparator level 15!");
+
+		// Sweep normal 64-stack items across 1..8 slots and verify EVERY integer 2..14 is reachable!
+		Set<Integer> reached = new HashSet<>();
+		for (int totalItems = 1; totalItems <= 8 * 64; totalItems++) {
+			int occ = (totalItems + 63) / 64;
+			int sig = CatNestBlockEntity.computeComparatorOutput(occ, totalItems / 64.0F, false, false);
+			assertTrue(sig >= 2 && sig <= 14, "Partial fill out of 2..14 range: " + sig);
+			reached.add(sig);
+		}
+		for (int level = 2; level <= 14; level++) {
+			assertTrue(reached.contains(level), "Comparator level " + level + " was unreachable!");
+		}
 	}
 
 	private static boolean containsTranslationKey(Component comp, String targetKey) {

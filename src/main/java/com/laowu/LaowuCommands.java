@@ -4,11 +4,15 @@ import com.laowu.cat.LaowuCatAccess;
 import com.laowu.cat.LaowuTemperament;
 import com.laowu.config.LaowuConfig;
 import com.laowu.nest.CatNestBlockEntity;
+import com.laowu.network.LaowuNetworking;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.minecraft.commands.CommandPermissionLevels;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.IntegerArgument;
 import net.minecraft.commands.arguments.StringArgument;
@@ -141,33 +145,58 @@ public final class LaowuCommands {
 						ctx.getSource().sendSuccess(() -> Component.literal("Laowu Config: " + LaowuConfig.get().formatSummary()), false);
 						return 1;
 					}))
-					.then(Commands.literal("reload").executes(ctx -> {
-						LaowuConfig.Values reloaded = LaowuConfig.reload();
-						ctx.getSource().sendSuccess(() -> Component.literal("已重新加载 config/laowu.json: " + reloaded.formatSummary()), true);
-						return 1;
-					}))
-					.then(Commands.literal("reset").executes(ctx -> {
-						LaowuConfig.Values reset = LaowuConfig.resetToDefaults();
-						ctx.getSource().sendSuccess(() -> Component.literal("已重置 config/laowu.json 为默认值: " + reset.formatSummary()), true);
-						return 1;
-					}))
+					.then(Commands.literal("reload")
+						.requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
+						.executes(ctx -> {
+							if (!hasConfigWritePermission(ctx.getSource())) {
+								ctx.getSource().sendFailure(Component.literal("需要管理员权限才能重载老吴服务端配置。"));
+								return 0;
+							}
+							LaowuConfig.Values reloaded = LaowuConfig.reload();
+							LaowuNetworking.broadcastClientConfig(ctx.getSource().getServer());
+							ctx.getSource().sendSuccess(() -> Component.literal("已重新加载 config/laowu.json: " + reloaded.formatSummary()), true);
+							return 1;
+						}))
+					.then(Commands.literal("reset")
+						.requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
+						.executes(ctx -> {
+							if (!hasConfigWritePermission(ctx.getSource())) {
+								ctx.getSource().sendFailure(Component.literal("需要管理员权限才能重置老吴服务端配置。"));
+								return 0;
+							}
+							LaowuConfig.Values reset = LaowuConfig.resetToDefaults();
+							LaowuNetworking.broadcastClientConfig(ctx.getSource().getServer());
+							ctx.getSource().sendSuccess(() -> Component.literal("已重置 config/laowu.json 为默认值: " + reset.formatSummary()), true);
+							return 1;
+						}))
 					.then(buildConfigSetNode()))
 			);
 		});
 	}
 
-	private static com.mojang.brigadier.builder.LiteralArgumentBuilder<net.minecraft.commands.CommandSourceStack> buildConfigSetNode() {
-		var setNode = Commands.literal("set");
+	public static boolean hasConfigWritePermission(CommandSourceStack source) {
+		return source != null && CommandPermissionLevels.LEVEL_GAMEMASTERS.check(source.permissions());
+	}
+
+	private static LiteralArgumentBuilder<CommandSourceStack> buildConfigSetNode() {
+		LiteralArgumentBuilder<CommandSourceStack> setNode = Commands.literal("set")
+			.requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS));
 		for (String key : LaowuConfig.ALL_KEYS) {
 			setNode.then(Commands.literal(key)
+				.requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
 				.then(Commands.argument("value", StringArgument.word())
 					.executes(ctx -> {
+						if (!hasConfigWritePermission(ctx.getSource())) {
+							ctx.getSource().sendFailure(Component.literal("需要管理员权限才能修改老吴服务端配置。"));
+							return 0;
+						}
 						String val = StringArgument.getString(ctx, "value");
 						Optional<String> err = LaowuConfig.setOption(key, val);
 						if (err.isPresent()) {
 							ctx.getSource().sendFailure(Component.literal(err.get()));
 							return 0;
 						}
+						LaowuNetworking.broadcastClientConfig(ctx.getSource().getServer());
 						ctx.getSource().sendSuccess(() -> Component.literal("已更新 " + key + " -> " + LaowuConfig.get().formatSummary()), true);
 						return 1;
 					})));

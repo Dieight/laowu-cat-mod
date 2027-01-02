@@ -32,7 +32,9 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.NonNullList;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -92,6 +94,8 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 	private int remainingTicks;
 	private int totalTicks;
 	private String activeFoodId = "";
+	private String activeFoodItemId = "";
+	private String activeFoodCustomName = "";
 	private String activeFoodDisplay = "";
 	private FoodEffect activeFoodEffect = FoodEffect.NONE;
 	private ItemStack consumedFoodSnapshot = ItemStack.EMPTY;
@@ -315,6 +319,10 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		this.consumedFoodSnapshot = foodStack.copyWithCount(1);
 		this.activeFoodEffect = food;
 		this.activeFoodId = food.foodId();
+		this.activeFoodItemId = BuiltInRegistries.ITEM.getKey(foodStack.getItem()).toString();
+		this.activeFoodCustomName = foodStack.has(DataComponents.CUSTOM_NAME)
+			? foodStack.getHoverName().getString()
+			: "";
 		this.activeFoodDisplay = foodStack.getHoverName().getString();
 		foodStack.shrink(1);
 
@@ -407,6 +415,8 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		this.totalTicks = 0;
 		this.activeFoodEffect = FoodEffect.NONE;
 		this.activeFoodId = "";
+		this.activeFoodItemId = "";
+		this.activeFoodCustomName = "";
 		this.activeFoodDisplay = "";
 		syncBlockState(serverLevel, this.worldPosition, this.getBlockState());
 		setChanged();
@@ -492,17 +502,34 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			ItemStack stack = this.items.get(i);
 			if (!stack.isEmpty()) {
 				occupied++;
-				fullness += stack.getCount() / (float) Math.max(1, stack.getMaxStackSize());
+				fullness += Math.min(1.0F, stack.getCount() / (float) Math.max(1, stack.getMaxStackSize()));
 			}
 		}
-		if (occupied >= LOOT_COUNT) {
+		return computeComparatorOutput(occupied, fullness, false, this.expeditionActive || this.awaitingDeparture);
+	}
+
+	/**
+	 * Pure comparator analog signal mapping for the 9 loot slots:
+	 * - 0: Idle & empty
+	 * - 1: Expedition departing or away (no loot yet)
+	 * - 2..14: Partial loot fill across 1 item..8 full stacks (reaching exact 14 at 8 full stacks!)
+	 * - 15: All 9 loot slots occupied OR pendingLoot overflow waiting
+	 */
+	public static int computeComparatorOutput(
+		int occupiedSlots,
+		float totalFullness,
+		boolean hasPendingLoot,
+		boolean expeditionActiveOrDeparting
+	) {
+		if (hasPendingLoot || occupiedSlots >= LOOT_COUNT) {
 			return 15;
 		}
-		if (occupied > 0) {
-			int scaled = 2 + Math.round((fullness / (float) LOOT_COUNT) * 12.0F);
+		if (occupiedSlots > 0) {
+			float partialRatio = Math.max(0.0F, Math.min(1.0F, totalFullness / (float) (LOOT_COUNT - 1)));
+			int scaled = 2 + (int) Math.floor(partialRatio * 12.0F);
 			return Math.max(2, Math.min(14, scaled));
 		}
-		return (this.expeditionActive || this.awaitingDeparture) ? 1 : 0;
+		return expeditionActiveOrDeparting ? 1 : 0;
 	}
 
 	/** Computes the number of horizontally connected Cat Nest blocks in this nest's cluster (bounded up to 16). */
@@ -592,12 +619,14 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 			ItemStack keepsake = this.items.get(SLOT_KEEPSAKE);
 			outcome = ExpeditionLootGenerator.generate(terrain, food, this.activeCatLaowuValue, keepsake, random);
 
-			// Build diary and prioritize placing it into output slots FIRST (or index 0 of pendingLoot if full)
+			// Build diary with client-locale translatable food component (preserving custom anvil names & old-save fallback)
+			Component foodComp = ExpeditionDiaryBuilder.resolveFoodComponent(
+				this.activeFoodItemId, this.activeFoodCustomName, this.activeFoodDisplay);
 			ItemStack diary = ExpeditionDiaryBuilder.createDiary(
 				this.activeCatName,
 				this.activeCatLaowuValue,
 				terrain,
-				this.activeFoodDisplay,
+				foodComp,
 				outcome,
 				this.activeCatDuelWins,
 				this.activeCatDuelLosses,
@@ -644,6 +673,10 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		this.departureTimeoutTicks = 0;
 		this.consumedFoodSnapshot = ItemStack.EMPTY;
 		this.activeFoodEffect = FoodEffect.NONE;
+		this.activeFoodId = "";
+		this.activeFoodItemId = "";
+		this.activeFoodCustomName = "";
+		this.activeFoodDisplay = "";
 		syncBlockState(serverLevel, this.worldPosition, this.getBlockState());
 		setChanged();
 	}
@@ -1673,6 +1706,8 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		output.putInt("RemainingTicks", this.remainingTicks);
 		output.putInt("TotalTicks", this.totalTicks);
 		output.putString("ActiveFoodId", this.activeFoodId);
+		output.putString("ActiveFoodItemId", this.activeFoodItemId);
+		output.putString("ActiveFoodCustomName", this.activeFoodCustomName);
 		output.putString("ActiveFoodDisplay", this.activeFoodDisplay);
 		if (this.activeFoodEffect.isValid()) {
 			this.activeFoodEffect.save(output.child("ActiveFoodEffect"));
@@ -1728,6 +1763,8 @@ public final class CatNestBlockEntity extends BlockEntity implements WorldlyCont
 		this.remainingTicks = input.getIntOr("RemainingTicks", 0);
 		this.totalTicks = input.getIntOr("TotalTicks", 0);
 		this.activeFoodId = input.getStringOr("ActiveFoodId", "");
+		this.activeFoodItemId = input.getStringOr("ActiveFoodItemId", "");
+		this.activeFoodCustomName = input.getStringOr("ActiveFoodCustomName", "");
 		this.activeFoodDisplay = input.getStringOr("ActiveFoodDisplay", "");
 		Optional<ValueInput> foodChild = input.child("ActiveFoodEffect");
 		if (foodChild.isPresent()) {

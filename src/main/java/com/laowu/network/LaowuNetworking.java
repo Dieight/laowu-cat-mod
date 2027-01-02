@@ -4,20 +4,25 @@ import com.laowu.LaowuMod;
 import com.laowu.board.DispatchBoardBlockEntity;
 import com.laowu.board.DispatchBoardSyncData;
 import com.laowu.cat.LaowuCarryHandler;
+import com.laowu.config.LaowuConfig;
 import com.laowu.expedition.ExpeditionTerrain;
 import com.laowu.nest.CatNestBlockEntity;
 import com.laowu.nest.CatNestSyncData;
 import java.util.UUID;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import org.jetbrains.annotations.Nullable;
 
 public final class LaowuNetworking {
 	public static final int ACTION_DISPATCH = 0;
@@ -182,6 +187,32 @@ public final class LaowuNetworking {
 		}
 	}
 
+	/** S2C server-authoritative client render settings (synced on player join & on every server config change). */
+	public record ClientConfigSyncPayload(boolean showOwnerTagOnWorldBoard) implements CustomPacketPayload {
+		public static final Type<ClientConfigSyncPayload> TYPE =
+			new Type<>(Identifier.fromNamespaceAndPath(LaowuMod.MOD_ID, "client_config_sync"));
+
+		public static final StreamCodec<RegistryFriendlyByteBuf, ClientConfigSyncPayload> STREAM_CODEC = new StreamCodec<>() {
+			@Override
+			public ClientConfigSyncPayload decode(RegistryFriendlyByteBuf buf) {
+				return new ClientConfigSyncPayload(buf.readBoolean());
+			}
+
+			@Override
+			public void encode(RegistryFriendlyByteBuf buf, ClientConfigSyncPayload payload) {
+				buf.writeBoolean(payload.showOwnerTagOnWorldBoard);
+			}
+		};
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+	}
+
+	@Nullable
+	private static volatile MinecraftServer activeServer;
+
 	private LaowuNetworking() {
 	}
 
@@ -192,6 +223,22 @@ public final class LaowuNetworking {
 		PayloadTypeRegistry.clientboundPlay().register(BoardSyncPayload.TYPE, BoardSyncPayload.STREAM_CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ThrowCarriedCatPayload.TYPE, ThrowCarriedCatPayload.STREAM_CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(ThrowSwingPayload.TYPE, ThrowSwingPayload.STREAM_CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(ClientConfigSyncPayload.TYPE, ClientConfigSyncPayload.STREAM_CODEC);
+
+		ServerLifecycleEvents.SERVER_STARTED.register(server -> activeServer = server);
+		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			if (activeServer == server) {
+				activeServer = null;
+			}
+		});
+		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
+			sendClientConfigToPlayer(handler.player));
+		LaowuConfig.addChangeListener(updated -> {
+			MinecraftServer srv = activeServer;
+			if (srv != null) {
+				srv.execute(() -> broadcastClientConfig(srv, updated));
+			}
+		});
 
 		ServerPlayNetworking.registerGlobalReceiver(ThrowCarriedCatPayload.TYPE, (payload, context) -> {
 			ServerPlayer player = context.player();
@@ -216,7 +263,9 @@ public final class LaowuNetworking {
 				}
 				switch (payload.action()) {
 					case ACTION_SELECT_TERRAIN -> {
-						nest.selectTerrain(payload.terrainId());
+						if (player.level() instanceof ServerLevel sl && !nest.isOwnedByOtherPlayer(sl, player.getUUID())) {
+							nest.selectTerrain(payload.terrainId());
+						}
 						syncNestToPlayer(player, nest.createSyncData(player));
 					}
 					case ACTION_DISPATCH -> nest.tryStartExpedition(
@@ -296,6 +345,32 @@ public final class LaowuNetworking {
 	public static void syncBoardToPlayer(ServerPlayer player, DispatchBoardSyncData data) {
 		if (ServerPlayNetworking.canSend(player, BoardSyncPayload.TYPE)) {
 			ServerPlayNetworking.send(player, new BoardSyncPayload(data));
+		}
+	}
+
+	public static void sendClientConfigToPlayer(ServerPlayer player) {
+		sendClientConfigToPlayer(player, LaowuConfig.get());
+	}
+
+	public static void sendClientConfigToPlayer(ServerPlayer player, LaowuConfig.Values values) {
+		if (ServerPlayNetworking.canSend(player, ClientConfigSyncPayload.TYPE)) {
+			ServerPlayNetworking.send(player, new ClientConfigSyncPayload(values.showOwnerTagOnWorldBoard()));
+		}
+	}
+
+	public static void broadcastClientConfig(@Nullable MinecraftServer server) {
+		broadcastClientConfig(server, LaowuConfig.get());
+	}
+
+	public static void broadcastClientConfig(@Nullable MinecraftServer server, LaowuConfig.Values values) {
+		if (server == null) {
+			return;
+		}
+		ClientConfigSyncPayload payload = new ClientConfigSyncPayload(values.showOwnerTagOnWorldBoard());
+		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+			if (ServerPlayNetworking.canSend(player, ClientConfigSyncPayload.TYPE)) {
+				ServerPlayNetworking.send(player, payload);
+			}
 		}
 	}
 }

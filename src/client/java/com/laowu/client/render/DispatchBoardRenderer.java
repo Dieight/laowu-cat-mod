@@ -4,7 +4,7 @@ import com.laowu.board.BoardNestEntry;
 import com.laowu.board.DispatchBoardBlock;
 import com.laowu.board.DispatchBoardBlockEntity;
 import com.laowu.cat.LaowuCatNames;
-import com.laowu.config.LaowuConfig;
+import com.laowu.client.LaowuClientConfigSync;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import java.util.ArrayList;
@@ -129,7 +129,7 @@ public final class DispatchBoardRenderer implements BlockEntityRenderer<Dispatch
 			}
 			Minecraft mc = Minecraft.getInstance();
 			String localPlayerName = (mc != null && mc.player != null) ? mc.player.getName().getString() : "";
-			boolean showTagsConfig = LaowuConfig.get().showOwnerTagOnWorldBoard();
+			boolean showTagsConfig = LaowuClientConfigSync.effectiveShowOwnerTagOnWorldBoard();
 
 			int visible = Math.min(5, displayList.size());
 			for (int i = 0; i < visible; i++) {
@@ -139,33 +139,11 @@ public final class DispatchBoardRenderer implements BlockEntityRenderer<Dispatch
 				collector.submitTextBackground(poseStack, left, y - 1.0F, right, y + 12.5F, rowBg, Font.DisplayMode.POLYGON_OFFSET, light);
 				collector.submitTextBackground(poseStack, left, y - 0.5F, left + 2.8F, y + 12.0F, entry.statusColorArgb(), Font.DisplayMode.POLYGON_OFFSET, light);
 
-				String name;
-				if (!entry.catName().isEmpty()) {
-					name = LaowuCatNames.resolveDisplayString(entry.catName());
-				} else if (entry.boundKittenCount() > 0) {
-					name = Component.translatable("laowu.board.kitten_nest_name", entry.boundKittenCount()).getString();
-				} else {
-					name = Component.translatable("laowu.board.unnamed_nest").getString();
-				}
-				String ownerSuffix = "";
-				if (showTagsConfig
-					&& entry.ownerName() != null && !entry.ownerName().isEmpty()
-					&& entry.statusCode() != BoardNestEntry.STATUS_EMPTY
-					&& (distinctOwners.size() > 1 || (!localPlayerName.isEmpty() && !entry.ownerName().equals(localPlayerName)))) {
-					String tag = entry.ownerName().length() > 5 ? entry.ownerName().substring(0, 5) : entry.ownerName();
-					ownerSuffix = "[" + tag + "]";
-				}
 				String statusTxt = buildCompactStatus(entry);
 				int sw = this.font.width(statusTxt);
 				int nameMaxW = Math.max(30, (int) (104.0F - sw - 4.0F));
-				String renderedName;
-				if (!ownerSuffix.isEmpty()) {
-					int suffixW = this.font.width(ownerSuffix);
-					int catW = Math.max(18, nameMaxW - suffixW);
-					renderedName = trim(name, catW) + ownerSuffix;
-				} else {
-					renderedName = trim(name, nameMaxW);
-				}
+				String renderedName = formatWorldRowName(
+					this.font, entry, distinctOwners.size(), localPlayerName, showTagsConfig, nameMaxW);
 				int nameColor = entry.statusCode() == BoardNestEntry.STATUS_EMPTY ? 0xFF6B6258 : 0xFF2E1E12;
 				drawText(collector, poseStack, renderedName, left + 4.5F, y + 1.5F, nameColor, light);
 				drawText(collector, poseStack, statusTxt, right - sw - 1.5F, y + 1.5F, entry.statusColorArgb(), light);
@@ -205,12 +183,53 @@ public final class DispatchBoardRenderer implements BlockEntityRenderer<Dispatch
 		};
 	}
 
+	/**
+	 * Formats the world-space row label using server-synced {@code showOwnerTag}:
+	 * appends compact {@code [Owner]} suffix when enabled on multi-owner or non-local-owner boards,
+	 * reserving exact pixel width for the closing bracket so it is never truncated.
+	 */
+	public static String formatWorldRowName(
+		Font font,
+		BoardNestEntry entry,
+		int distinctOwnerCount,
+		String localPlayerName,
+		boolean showOwnerTag,
+		int nameMaxW
+	) {
+		String name;
+		if (!entry.catName().isEmpty()) {
+			name = LaowuCatNames.resolveDisplayString(entry.catName());
+		} else if (entry.boundKittenCount() > 0) {
+			name = Component.translatable("laowu.board.kitten_nest_name", entry.boundKittenCount()).getString();
+		} else {
+			name = Component.translatable("laowu.board.unnamed_nest").getString();
+		}
+		String ownerSuffix = "";
+		if (showOwnerTag
+			&& entry.ownerName() != null && !entry.ownerName().isEmpty()
+			&& entry.statusCode() != BoardNestEntry.STATUS_EMPTY
+			&& (distinctOwnerCount > 1 || (!localPlayerName.isEmpty() && !entry.ownerName().equals(localPlayerName)))) {
+			String tag = entry.ownerName().length() > 5 ? entry.ownerName().substring(0, 5) : entry.ownerName();
+			ownerSuffix = "[" + tag + "]";
+		}
+		if (!ownerSuffix.isEmpty()) {
+			int suffixW = font.width(ownerSuffix);
+			int catW = Math.max(18, nameMaxW - suffixW);
+			return trimWithFont(font, name, catW) + ownerSuffix;
+		}
+		return trimWithFont(font, name, nameMaxW);
+	}
+
 	private String trim(String text, int maxWidth) {
-		if (this.font.width(text) <= maxWidth) {
+		return trimWithFont(this.font, text, maxWidth);
+	}
+
+	private static String trimWithFont(Font font, String text, int maxWidth) {
+		if (font.width(text) <= maxWidth) {
 			return text;
 		}
 		String t = text;
-		while (t.length() > 1 && this.font.width(t + "…") > maxWidth) {
+		while (t.length() > 1 && font.width(t + "…") > maxWidth) {
 			t = t.substring(0, t.length() - 1);
 		}
 		return t + "…";
